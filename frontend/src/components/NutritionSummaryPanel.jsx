@@ -33,7 +33,12 @@ export default function NutritionSummaryPanel({ planId, refreshKey }) {
     setLoading(true);
     setError(null);
     try {
-      setSummary(await api.get(`/meal-plans/${planId}/nutrition-summary`));
+      // B17.2 -- the browser is the only party that knows which calendar
+      // day a stored UTC timestamp falls on for this household, and the
+      // server needs it to decide which logged meals belong to which day.
+      // `getTimezoneOffset` returns minutes WEST of UTC, so it is negated.
+      const tz = -new Date().getTimezoneOffset();
+      setSummary(await api.get(`/meal-plans/${planId}/nutrition-summary?tz_offset_minutes=${tz}`));
     } catch (e) {
       setError(e.message);
     } finally {
@@ -59,10 +64,19 @@ export default function NutritionSummaryPanel({ planId, refreshKey }) {
         </InfoTip>
       </h3>
       <p className="hint">
-        Totals assume one serving of each planned meal per person, per day -- there's no per-person meal-attendance
-        tracking, so this is a household-wide read, not an individual log. Daily targets are estimates from each
-        member's age/sex/height/weight/activity level (Settings/Health page), not medical advice.
+        Totals are per person, per day. Where you have logged what you actually ate, that is what a day shows;
+        otherwise the day shows what was planned, and every row says which. Either way the figures assume the
+        household splits each meal evenly &mdash; there is no per-person attendance tracking. Daily targets are
+        estimates from each member&apos;s age/sex/height/weight/activity level (Health page), not medical advice.
       </p>
+      {summary && summary.logged_days > 0 && (
+        <p className="hint">
+          <strong>
+            {summary.logged_days} of {summary.logged_days + summary.planned_days} days
+          </strong>{" "}
+          below come from your food log. Confirming a planned meal logs it automatically.
+        </p>
+      )}
       {error && <p className="error-text">{error}</p>}
       {loading ? (
         <p>Loading nutrition summary...</p>
@@ -85,7 +99,25 @@ export default function NutritionSummaryPanel({ planId, refreshKey }) {
                   <tr key={day.day_of_week}>
                     <td className="l" data-label="Day">
                       {DAY_NAMES[day.day_of_week]}
-                      {day.contributing_entry_count < day.entry_count && (
+                      {/* B17.2 -- the label rides on the DAY, not on the
+                          panel, because the fallback is per day and a
+                          week is routinely a mixture of both. "Eaten" is
+                          only shown for logged days: marking the planned
+                          ones too would put a chip on every row and stop
+                          the distinction registering. */}
+                      {day.source === "logged" && <span className="tag tag-logged">eaten</span>}
+                      {day.source === "logged" && day.unquantified_entries > 0 && (
+                        <span className="hint">
+                          {" "}
+                          ({day.unquantified_entries} of {day.entry_count} logged meals{" "}
+                          {day.unquantified_entries === 1 ? "has" : "have"} no nutrition data, so
+                          {day.contributing_entry_count === 0
+                            ? " this row has nothing to total"
+                            : " this row is an undercount"}
+                          )
+                        </span>
+                      )}
+                      {day.source !== "logged" && day.contributing_entry_count < day.entry_count && (
                         <span className="hint">
                           {" "}
                           ({day.contributing_entry_count}/{day.entry_count} meals have nutrition data)

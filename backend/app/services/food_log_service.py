@@ -16,12 +16,13 @@ multiplication.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
-from app.models import FoodLogEntry, MealPlanEntry, Recipe
+from app.models import FoodLogEntry, HouseholdPreferences, MealPlan, MealPlanEntry, Recipe
 from app.models.base import utc_now
+from app.services import meal_plan_service
 
 # Provenance labels, shared with Recipe.nutrition_provenance. NULL is a
 # fifth state and means "no nutrition on this entry at all" -- see the
@@ -211,3 +212,170 @@ def summarize_days(entries, tz_offset_minutes: int = 0) -> list[dict]:
         day["nutrition_provenance"] = weakest_provenance(day.pop("_labels"))
         out.append(day)
     return sorted(out, key=lambda d: d["date"], reverse=True)
+
+
+# --- B17.2: intake where there is a log, plan where there is not ---------
+
+
+def _household_size(db: Session) -> int:
+    prefs = db.query(HouseholdPreferences).first()
+    return max(1, (prefs.household_size if prefs else 2) or 1)
+
+
+def entries_for_plan_week(db: Session, meal_plan: MealPlan, tz_offset_minutes: int = 0) -> dict[int, list]:
+    """Log rows for the seven days of `meal_plan`'s week, grouped by
+    `day_of_week` (0=Monday, matching MealPlanEntry).
+
+    The window is computed in the household's local time and then
+    converted back to UTC for the query, rather than the other way round:
+    a plan week that runs Monday 00:00 to Sunday 24:00 on the kitchen
+    wall clock is a different seven days from the same dates in UTC, and
+    picking the wrong one moves the first and last meals of the week into
+    or out of the plan they belong to.
+    """
+    shift = timedelta(minutes=tz_offset_minutes)
+    week_start_local = datetime.combine(meal_plan.week_start_date, time.min)
+    start_utc = (week_start_local - shift).replace(tzinfo=timezone.utc)
+    end_utc = start_utc + timedelta(days=7)
+
+    rows = (
+        db.query(FoodLogEntry)
+        .filter(FoodLogEntry.eaten_at >= start_utc, FoodLogEntry.eaten_at < end_utc)
+        .all()
+    )
+
+    by_day: dict[int, list] = {}
+    for row in rows:
+        offset_days = ((row.eaten_at + shift).date() - meal_plan.week_start_date).days
+        if 0 <= offset_days < 7:
+            by_day.setdefault(offset_days, []).append(row)
+    return by_day
+
+
+def build_intake_summary(db: Session, meal_plan: MealPlan, tz_offset_minutes: int = 0) -> dict:
+    """The B17.2 roll-up: **logged intake per day where a log exists, the
+    plan where it does not, and every day says which it is.**
+
+    The fallback is per DAY rather than all-or-nothing. A household that
+    logs Monday to Wednesday and then forgets should see three days of
+    what they actually ate and four of what they meant to -- not a week
+    of one or the other. A silent mixture would be worse than either.
+
+    **Logged days are divided by household size to stay per-person.**
+    This is the seam where the two sources could have disagreed by a
+    factor of two without anything on screen to show it: a log row holds
+    the absolute amount eaten (per-serving x servings), while the planned
+    summary counts each recipe's per-serving figure once, on the stated
+    assumption that every member eats one serving of every planned meal.
+    Dividing the logged total by household size expresses it on that same
+    per-person footing -- which is what the DRI targets beside it are in.
+    The two agree exactly when a meal was cooked for the whole household
+    and confirmed as planned, and there is a test pinning that.
+
+    That division carries the same "everyone eats an equal share"
+    assumption the planned summary already documents. It is not a new
+    approximation, and with real serving counts behind it, it is a
+    tighter one.
+
+    Every logged day also reports `unquantified_entries`. A day whose
+    meals carry no nutrition totals zero, and a caller showing only the
+    total would render the least-known day as the best one.
+    """
+    planned = meal_plan_service.compute_nutrition_summary(meal_plan)
+    planned_by_day = {day["day_of_week"]: day for day in planned["days"]}
+    logged_by_day = entries_for_plan_week(db, meal_plan, tz_offset_minutes=tz_offset_minutes)
+    size = _household_size(db)
+
+    days = []
+    for day_of_week in sorted(set(planned_by_day) | set(logged_by_day)):
+        rows = logged_by_day.get(day_of_week)
+        if rows:
+            totals: dict[str, float] = {}
+            unquantified = 0
+            contributing = 0
+            for row in rows:
+                if not row.nutrition:
+                    unquantified += 1
+                    continue
+                contributing += 1
+                for key, value in row.nutrition.items():
+                    try:
+                        totals[key] = totals.get(key, 0.0) + float(value)
+                    except (TypeError, ValueError):
+                        continue
+            days.append(
+                {
+                    "day_of_week": day_of_week,
+                    "source": "logged",
+                    "entry_count": len(rows),
+                    "contributing_entry_count": contributing,
+                    "unquantified_entries": unquantified,
+                    "totals": {k: round(v / size, 1) for k, v in totals.items()},
+                    "nutrition_provenance": weakest_provenance([r.nutrition_provenance for r in rows if r.nutrition]),
+                }
+            )
+            continue
+
+        day = planned_by_day[day_of_week]
+        days.append(
+            {
+                "day_of_week": day_of_week,
+                "source": "planned",
+                "entry_count": day["entry_count"],
+                "contributing_entry_count": day["contributing_entry_count"],
+                # A planned day has no unquantified MEALS in the log sense
+                # -- it has planned entries whose recipe carries no
+                # nutrition, which the existing contributing_entry_count
+                # already reports. Zero here rather than a duplicate
+                # count under a second name.
+                "unquantified_entries": 0,
+                "totals": day["totals"],
+                "nutrition_provenance": None,
+            }
+        )
+
+    week_totals: dict[str, float] = {}
+    for day in days:
+        for key, value in day["totals"].items():
+            week_totals[key] = week_totals.get(key, 0.0) + value
+
+    return {
+        "days": days,
+        "week_totals": {k: round(v, 1) for k, v in week_totals.items()},
+        "logged_days": sum(1 for d in days if d["source"] == "logged"),
+        "planned_days": sum(1 for d in days if d["source"] == "planned"),
+    }
+
+
+def diet_quality_contributions(db: Session, meal_plan: MealPlan, tz_offset_minutes: int = 0):
+    """`(recipe, weight)` pairs for diet_quality_service.score_contributions,
+    drawn from the log for days that have one and the plan for days that
+    do not -- the same per-day fallback build_intake_summary uses, so the
+    score and the totals beside it always describe the same week.
+
+    Returns `(contributions, unscorable_entries, logged_days)`.
+    `unscorable_entries` counts logged meals with no recipe behind them:
+    they were eaten and they cannot be scored, and a diet-quality number
+    that quietly ignored them would be a score for the part of the week
+    that happened to be cookable from a saved recipe.
+    """
+    logged_by_day = entries_for_plan_week(db, meal_plan, tz_offset_minutes=tz_offset_minutes)
+    contributions = []
+    unscorable = 0
+    for entry in meal_plan.entries:
+        if entry.day_of_week in logged_by_day:
+            continue
+        if entry.is_skipped or entry.recipe is None:
+            continue
+        contributions.append((entry.recipe, 1.0))
+    for rows in logged_by_day.values():
+        for row in rows:
+            if row.recipe_id is None:
+                unscorable += 1
+                continue
+            recipe = db.get(Recipe, row.recipe_id)
+            if recipe is None:
+                unscorable += 1
+                continue
+            contributions.append((recipe, float(row.servings or 1)))
+    return contributions, unscorable, len(logged_by_day)

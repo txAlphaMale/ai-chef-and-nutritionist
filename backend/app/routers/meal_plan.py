@@ -11,7 +11,7 @@ swallow it.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
@@ -624,7 +624,15 @@ def get_grocery_list_cost(plan_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/{plan_id}/nutrition-summary", response_model=MealPlanNutritionSummary)
-def get_meal_plan_nutrition_summary(plan_id: int, db: Session = Depends(get_db)):
+def get_meal_plan_nutrition_summary(
+    plan_id: int,
+    # Minutes east of UTC -- `-new Date().getTimezoneOffset()` in the
+    # browser. Decides which calendar day a logged meal belongs to; see
+    # food_log_service.build_intake_summary. Bounded to real offsets so a
+    # malformed value cannot shift the whole week.
+    tz_offset_minutes: int = Query(0, ge=-840, le=840),
+    db: Session = Depends(get_db),
+):
     """Backlog B1.4 -- per-day/week nutrition totals (meal_plan_service.
     compute_nutrition_summary) alongside every household member's
     DRI-derived daily target (dri_service.compute_member_daily_targets),
@@ -632,12 +640,23 @@ def get_meal_plan_nutrition_summary(plan_id: int, db: Session = Depends(get_db))
     just being logged. Member targets are returned even for members
     missing the data to compute one (weight/height/age) -- with
     `missing_fields` naming exactly what's absent -- rather than
-    silently omitting that member from the response."""
+    silently omitting that member from the response.
+
+    Backlog B17.2: each day now reports what was actually EATEN where a
+    food log exists for it, and the plan where none does, with a `source`
+    label per day. The fallback is per day rather than all-or-nothing, so
+    a household that logged half the week sees half real data -- and
+    every day says which half it is on. Logged totals are divided by
+    household size so they stay per person, on the same footing as the
+    member targets returned beside them. See
+    food_log_service.build_intake_summary for why that division is the
+    seam where the two sources could otherwise have silently disagreed by
+    a factor of two."""
     plan = db.get(MealPlan, plan_id)
     if plan is None:
         raise HTTPException(status_code=404, detail="Meal plan not found")
 
-    summary = meal_plan_service.compute_nutrition_summary(plan)
+    summary = food_log_service.build_intake_summary(db, plan, tz_offset_minutes=tz_offset_minutes)
 
     member_targets = []
     for member in db.query(HouseholdMember).order_by(HouseholdMember.name).all():
@@ -647,12 +666,20 @@ def get_meal_plan_nutrition_summary(plan_id: int, db: Session = Depends(get_db))
         )
 
     return MealPlanNutritionSummary(
-        days=summary["days"], week_totals=summary["week_totals"], member_targets=member_targets
+        days=summary["days"],
+        week_totals=summary["week_totals"],
+        member_targets=member_targets,
+        logged_days=summary["logged_days"],
+        planned_days=summary["planned_days"],
     )
 
 
 @router.get("/{plan_id}/diet-quality-score", response_model=DietQualityScoreResponse)
-def get_meal_plan_diet_quality_score(plan_id: int, db: Session = Depends(get_db)):
+def get_meal_plan_diet_quality_score(
+    plan_id: int,
+    tz_offset_minutes: int = Query(0, ge=-840, le=840),
+    db: Session = Depends(get_db),
+):
     """Backlog B2.2 -- an HEI-2020-inspired diet-quality estimate
     (diet_quality_service.compute_diet_quality_score) over this plan's
     non-skipped, recipe-assigned entries. See that module's docstring
@@ -660,11 +687,33 @@ def get_meal_plan_diet_quality_score(plan_id: int, db: Session = Depends(get_db)
     cannot score with this app's current data, and why the adequacy
     components are an approximation rather than a true USDA Food
     Patterns Equivalents lookup -- `methodology` on the response repeats
-    the short version so the caveat travels with the number."""
+    the short version so the caveat travels with the number.
+
+    Backlog B17.2: scored over what was EATEN on days that have a food
+    log, and over the plan on days that do not -- the same per-day
+    fallback the nutrition summary uses, so the score and the totals
+    beside it always describe the same week. Logged meals are weighted by
+    their serving count, which barely moves the score (every HEI
+    component is a density) but does change the balance between meals,
+    which is the part that should count.
+
+    `unscorable_entries` reports logged meals with no saved recipe behind
+    them. They were eaten and they cannot be scored; a number that
+    quietly ignored them would describe only the part of the week that
+    happened to be cookable from a saved recipe."""
     plan = db.get(MealPlan, plan_id)
     if plan is None:
         raise HTTPException(status_code=404, detail="Meal plan not found")
-    return diet_quality_service.compute_diet_quality_score(plan)
+
+    contributions, unscorable, logged_days = food_log_service.diet_quality_contributions(
+        db, plan, tz_offset_minutes=tz_offset_minutes
+    )
+    result = diet_quality_service.score_contributions(contributions)
+    planned_days = len({e.day_of_week for e in plan.entries if not e.is_skipped}) - logged_days
+    result["logged_days"] = logged_days
+    result["unscorable_entries"] = unscorable
+    result["source"] = "logged" if logged_days and planned_days <= 0 else ("mixed" if logged_days else "planned")
+    return result
 
 
 @router.get("/{plan_id}/calendar.ics")

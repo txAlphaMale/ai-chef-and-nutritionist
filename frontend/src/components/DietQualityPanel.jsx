@@ -22,7 +22,11 @@ export default function DietQualityPanel({ planId, refreshKey }) {
     setLoading(true);
     setError(null);
     try {
-      setResult(await api.get(`/meal-plans/${planId}/diet-quality-score`));
+      // Same reason as NutritionSummaryPanel: only the browser knows
+      // which calendar day a stored UTC timestamp lands on here, and the
+      // score reads the food log for days that have one.
+      const tz = -new Date().getTimezoneOffset();
+      setResult(await api.get(`/meal-plans/${planId}/diet-quality-score?tz_offset_minutes=${tz}`));
     } catch (e) {
       setError(e.message);
     } finally {
@@ -61,6 +65,23 @@ export default function DietQualityPanel({ planId, refreshKey }) {
             <span className="diet-quality-score-max">/ {result.score.max_points}</span>
             {result.score.percent != null && <span className="tag">{result.score.percent}%</span>}
           </div>
+          {/* B17.2 -- what this score is ABOUT matters as much as the
+              number. A 72 for a week you ate and a 72 for a week you
+              merely planned are different claims, and only one of them
+              is about you. */}
+          <p className="hint">
+            {result.source === "logged"
+              ? "Scored from your food log — this is what you ate."
+              : result.source === "mixed"
+                ? `Scored from your food log for ${result.logged_days} ${
+                    result.logged_days === 1 ? "day" : "days"
+                  } of this week, and from the plan for the rest.`
+                : "Scored from the planned week. Confirm meals as you cook them and this becomes a score for what you actually ate."}
+            {result.unscorable_entries > 0 &&
+              ` ${result.unscorable_entries} logged ${
+                result.unscorable_entries === 1 ? "meal has" : "meals have"
+              } no saved recipe behind them, so they could not be scored — the number above describes the rest of the week.`}
+          </p>
           <p className="hint">{result.methodology}</p>
 
           {result.unscored_components.length > 0 && (

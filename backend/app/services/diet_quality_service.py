@@ -469,6 +469,31 @@ def compute_diet_quality_score(meal_plan: MealPlan) -> dict:
     already uses -- consistent with that function rather than
     independently reinvented.
     """
+    return score_contributions(
+        (entry.recipe, 1.0) for entry in meal_plan.entries if not entry.is_skipped and entry.recipe is not None
+    )
+
+
+def score_contributions(contributions) -> dict:
+    """The scorer itself, over `(recipe, weight)` pairs.
+
+    Split out from `compute_diet_quality_score` for backlog B17.2, so the
+    same index can be run over what was actually EATEN -- each food-log
+    row weighted by its serving count -- as easily as over what was
+    planned. The plan path above passes weight 1.0 per entry.
+
+    **Weights barely move the score, and that is deliberate.** Every HEI
+    component is a DENSITY (per 1,000 kcal) or a ratio, so scaling every
+    contribution by the same factor cancels out entirely. What weights
+    change is the BALANCE between meals: three servings of one dish and
+    one of another says something different about a week than "two meals
+    happened", and that difference is exactly what the index should see.
+
+    A `None` recipe is skipped without counting toward either total. A
+    log row that is only a description ("ate at my sister's") has no
+    ingredients to classify; it is reported separately as unscorable
+    rather than being folded in as a scored zero.
+    """
     calories_total = 0.0
     fat_total = 0.0
     saturated_fat_total = 0.0
@@ -477,29 +502,43 @@ def compute_diet_quality_score(meal_plan: MealPlan) -> dict:
     contributing_entries = 0
     total_entries = 0
 
-    for entry in meal_plan.entries:
-        if entry.is_skipped or entry.recipe is None:
+    for recipe, weight in contributions:
+        if recipe is None:
             continue
         total_entries += 1
-        recipe = entry.recipe
         nutrition = recipe.nutrition or {}
         if not nutrition or not nutrition.get("calories"):
             continue
         contributing_entries += 1
-        calories_total += float(nutrition.get("calories") or 0)
-        fat_total += float(nutrition.get("fat_g") or 0)
-        saturated_fat_total += float(nutrition.get("saturated_fat_g") or 0)
-        sodium_mg_total += float(nutrition.get("sodium_mg") or 0)
+        weight = float(weight or 0)
+        calories_total += float(nutrition.get("calories") or 0) * weight
+        fat_total += float(nutrition.get("fat_g") or 0) * weight
+        saturated_fat_total += float(nutrition.get("saturated_fat_g") or 0) * weight
+        sodium_mg_total += float(nutrition.get("sodium_mg") or 0) * weight
 
+        servings = recipe.default_servings or 1
         for ingredient in recipe.ingredients:
             if ingredient.quantity is None:
                 continue
             grams = food_data_service.compute_ingredient_grams(ingredient)
             if grams is None:
                 continue
+            # **Divided by default_servings, which it was not before
+            # 2026-08-20.** `compute_ingredient_grams` returns the grams
+            # in the WHOLE recipe as written, while every nutrition
+            # figure above is PER SERVING -- and the two are then divided
+            # by each other, since every adequacy component is
+            # grams-per-1,000-kcal. Mixing the two units inflated every
+            # food-group density by that recipe's serving count, so a
+            # four-serving recipe looked four times as fruit-rich as the
+            # identical food written for one. Both are now per serving.
+            # See the control run recorded in PROJECT-PLAN.md: the
+            # adequacy components were pinned at maximum for most plans,
+            # which is why nothing ever looked wrong on screen.
+            per_serving_grams = grams / servings
             groups = classify_food_group(ingredient.resolved_food_name or ingredient.ingredient_name)
             for group in groups:
-                group_grams[group] = group_grams.get(group, 0.0) + grams
+                group_grams[group] = group_grams.get(group, 0.0) + per_serving_grams * weight
 
     if contributing_entries == 0 or calories_total <= 0:
         return {

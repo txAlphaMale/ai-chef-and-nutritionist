@@ -227,6 +227,22 @@ class DayNutritionTotals(BaseModel):
     entry_count: int
     contributing_entry_count: int
     totals: dict[str, float] = Field(default_factory=dict)
+    # Backlog B17.2. "logged" means this day's totals come from what was
+    # actually eaten; "planned" means nothing was logged that day and
+    # these are the plan's figures. The fallback is per DAY, so a week
+    # can legitimately be a mixture -- which is exactly why every day
+    # carries its own label rather than the response carrying one.
+    source: str = "planned"
+    # Logged meals with no nutrition behind them. Counted, never summed
+    # as zero: a day whose meals were all unquantified totals zero, and a
+    # view showing only the total would render it as the best day of the
+    # week. Always 0 on a planned day, where contributing_entry_count
+    # above already reports the equivalent.
+    unquantified_entries: int = 0
+    # The weakest provenance among this day's contributing logged meals,
+    # since a total is only as trustworthy as its worst input. Null on a
+    # planned day and on a logged day where nothing contributed.
+    nutrition_provenance: str | None = None
 
 
 class MemberDailyTarget(BaseModel):
@@ -245,6 +261,12 @@ class MealPlanNutritionSummary(BaseModel):
     days: list[DayNutritionTotals] = Field(default_factory=list)
     week_totals: dict[str, float] = Field(default_factory=dict)
     member_targets: list[MemberDailyTarget] = Field(default_factory=list)
+    # B17.2 -- how many of the days above came from each source, so a
+    # caller can say "3 of 7 days from your food log" without walking the
+    # list. Logged totals are per person, divided by household size, to
+    # sit on the same footing as `member_targets` beside them.
+    logged_days: int = 0
+    planned_days: int = 0
 
 
 class DietQualityComponent(BaseModel):
@@ -288,6 +310,15 @@ class DietQualityScoreResponse(BaseModel):
     components: list[DietQualityComponent] = Field(default_factory=list)
     unscored_components: list[DietQualityUnscoredComponent] = Field(default_factory=list)
     methodology: str | None = None
+    # B17.2 -- "logged", "planned", or "mixed" when some days of the week
+    # had a food log and others did not.
+    source: str = "planned"
+    logged_days: int = 0
+    # Logged meals that were eaten but cannot be scored, because no saved
+    # recipe sits behind them ("ate at my sister\'s"). Reported rather
+    # than dropped: a score that quietly ignored them would describe only
+    # the part of the week that happened to be cookable from a recipe.
+    unscorable_entries: int = 0
 
 
 class GroceryListItemBase(BaseModel):

@@ -3367,3 +3367,16 @@ tr.urgency-low td {
   color: var(--color-danger);
   background: color-mix(in srgb, var(--color-danger) 10%, transparent);
 }
+
+/* The "eaten" marker on a nutrition row whose figures come from the food
+   log rather than the plan (backlog B17.2). Built on `.tag` so it reads
+   as the same kind of small factual marker as everything else, in the
+   secondary hue rather than a warning one -- a logged day is the GOOD
+   case, the one the app is trying to encourage, and colouring it as an
+   alert would say the opposite. Only logged days are marked: chipping
+   every row would stop the distinction registering at all. */
+.tag-logged {
+  border-color: var(--color-secondary);
+  color: var(--color-secondary);
+  background: color-mix(in srgb, var(--color-secondary) 10%, transparent);
+}
