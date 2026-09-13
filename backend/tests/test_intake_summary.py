@@ -228,7 +228,7 @@ def test_the_plan_week_window_is_the_households_week_not_utcs(db_session):
     outside the plan week entirely and the day silently reverts to the
     plan."""
     _prefs(db_session)
-    plan, recipe = _plan(db_session, days=(6,))
+    plan, _recipe = _plan(db_session, days=(6,))
     sunday_night_central = datetime(2026, 8, 24, 1, 0, tzinfo=timezone.utc)  # 8pm Sun 23rd, UTC-5
     db_session.add(
         FoodLogEntry(

@@ -155,9 +155,8 @@ def update_food_log_entry(entry_id: int, payload: FoodLogEntryUpdate, db: Sessio
         raise HTTPException(status_code=404, detail="Food log entry not found")
 
     data = payload.model_dump(exclude_unset=True)
-    if "member_id" in data and data["member_id"] is not None:
-        if db.get(HouseholdMember, data["member_id"]) is None:
-            raise HTTPException(status_code=404, detail="Household member not found")
+    if "member_id" in data and data["member_id"] is not None and db.get(HouseholdMember, data["member_id"]) is None:
+        raise HTTPException(status_code=404, detail="Household member not found")
     if "servings" in data and data["servings"] is not None and data["servings"] <= 0:
         raise HTTPException(status_code=400, detail="servings must be greater than zero")
     if "description" in data and not (data["description"] or "").strip():

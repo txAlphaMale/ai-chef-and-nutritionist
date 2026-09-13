@@ -63,7 +63,7 @@ class InventoryItemCreate(InventoryItemBase):
     nutriscore_grade: str | None = None
 
     @model_validator(mode="after")
-    def _classification_requires_a_scan(self) -> "InventoryItemCreate":
+    def _classification_requires_a_scan(self) -> InventoryItemCreate:
         if self.source != "barcode":
             self.off_barcode = None
             self.nova_group = None

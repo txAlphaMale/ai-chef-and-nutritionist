@@ -29,7 +29,7 @@ class FoodLogEntryCreate(BaseModel):
     notes: str | None = None
 
     @model_validator(mode="after")
-    def _needs_something_to_identify_the_meal(self) -> "FoodLogEntryCreate":
+    def _needs_something_to_identify_the_meal(self) -> FoodLogEntryCreate:
         """Either a recipe or a description. A row with neither says only
         that eating occurred, which is not a fact anybody can read back or
         act on -- and it would show in the history as a blank line."""

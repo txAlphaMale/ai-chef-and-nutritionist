@@ -19,10 +19,10 @@ from app.models.recipe import ImportSkip, MealTag, Recipe, RecipeIngredient
 from app.models.settings import AppSetting, KnowledgeChunk, KnowledgeFile, SoundFile, SystemPrompt
 
 __all__ = [
+    "FOOD_LOG_SOURCES",
     "AppLogEntry",
     "AppSetting",
     "ChatMessage",
-    "FOOD_LOG_SOURCES",
     "FoodLogEntry",
     "GroceryListItem",
     "HealthMetricEntry",
