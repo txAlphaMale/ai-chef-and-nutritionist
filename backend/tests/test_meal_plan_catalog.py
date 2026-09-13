@@ -15,7 +15,8 @@ the previous behaviour.
 
 from datetime import date, timedelta
 
-from app.models import HouseholdPreferences, InventoryItem, MealTag, Recipe, RecipeIngredient
+from app.models import FoodLogEntry, HouseholdPreferences, InventoryItem, MealTag, Recipe, RecipeIngredient
+from app.models.base import utc_now
 from app.services import meal_plan_service
 
 
@@ -211,3 +212,154 @@ def test_the_generation_context_wires_the_weeks_own_signals_into_retrieval(db_se
         "the recipe that uses the food expiring this week has to reach the prompt, "
         "which is the entire premise of an inventory-aware planner"
     )
+
+
+# --- 2026-09-13 finding: nothing told the model "you just cooked this" ------
+#
+# The catalog HEAD was always the same top-40 by staple/rating, in the
+# same order, every week -- an active pull toward a small rotation, with
+# nothing pulling back. These pin the negative signal: a recipe eaten
+# recently (per the food log -- real intake, not just planned) has to
+# reach the prompt with that fact attached, and a recipe that was only
+# ever PLANNED (skipped, or never confirmed) must not count.
+
+
+def _log_eaten(db, recipe, *, days_ago):
+    db.add(
+        FoodLogEntry(
+            recipe_id=recipe.id,
+            eaten_at=utc_now() - timedelta(days=days_ago),
+            meal_type="dinner",
+            source="manual",
+            description=recipe.title,
+            servings=2,
+        )
+    )
+    db.commit()
+
+
+def test_a_recently_eaten_recipe_is_marked_in_the_catalog(db_session):
+    recipe = _recipe(db_session, "Chicken Stir Fry", ["chicken"], is_staple=True)
+    _log_eaten(db_session, recipe, days_ago=3)
+
+    catalog = meal_plan_service.build_recipe_catalog_summary(db_session)
+    row = next(r for r in catalog if r["id"] == recipe.id)
+    assert row["days_since_eaten"] == 3
+
+    prompt = meal_plan_service._format_recipe_catalog(catalog)
+    assert "eaten 3d ago" in prompt
+
+
+def test_a_recipe_eaten_outside_the_window_is_not_marked(db_session):
+    recipe = _recipe(db_session, "Old Favorite", ["rice"], is_staple=True)
+    _log_eaten(db_session, recipe, days_ago=meal_plan_service.RECENTLY_USED_WINDOW_DAYS + 5)
+
+    catalog = meal_plan_service.build_recipe_catalog_summary(db_session)
+    row = next(r for r in catalog if r["id"] == recipe.id)
+    assert "days_since_eaten" not in row
+
+
+def test_a_recipe_only_ever_planned_never_eaten_is_not_marked(db_session):
+    """A skipped or never-confirmed plan entry never wrote a food-log row
+    at all -- get_recently_used_recipe_ids reads the log, not the plan,
+    specifically so an unconfirmed/skipped meal (which never happened)
+    can't count against variety."""
+    recipe = _recipe(db_session, "Never Actually Cooked", ["beans"], is_staple=True)
+
+    catalog = meal_plan_service.build_recipe_catalog_summary(db_session)
+    row = next(r for r in catalog if r["id"] == recipe.id)
+    assert "days_since_eaten" not in row
+
+
+def test_the_fixed_instruction_names_the_window_and_asks_for_variety():
+    """Not just data on the rows -- the model needs to be told what to do
+    with it, the same way dietary_pattern_section and prep_day_section
+    are explicit instructions rather than passive context."""
+    prompt = meal_plan_service.MEAL_PLAN_PROMPT_TEMPLATE
+    assert "{recently_used_window_days}" in prompt
+    assert "avoid using a recipe" in prompt
+
+
+def test_a_recently_eaten_recipe_reaches_the_built_prompt_with_its_recency(db_session):
+    """End to end through the real context builder and build_generation_
+    prompt, not the formatting helper directly -- the B24.1 lesson that
+    testing a helper proves nothing about whether the caller uses it."""
+    db_session.add(HouseholdPreferences(household_size=2))
+    db_session.commit()
+    recipe = _recipe(db_session, "Weeknight Pasta", ["pasta"], is_staple=True)
+    _log_eaten(db_session, recipe, days_ago=1)
+
+    context = meal_plan_service.gather_generation_context(
+        db_session,
+        household_size=None,
+        meal_types=["dinner"],
+        kitchen_profile_id=None,
+        entry_guidance=[],
+        notes=None,
+    )
+    prompt = meal_plan_service.build_generation_prompt(context)
+    assert "Weeknight Pasta" in prompt
+    assert "eaten 1d ago" in prompt
+    assert str(meal_plan_service.RECENTLY_USED_WINDOW_DAYS) in prompt
+
+
+def test_recently_used_recipe_ids_takes_the_most_recent_of_several_log_rows(db_session):
+    recipe = _recipe(db_session, "Repeated Dish", ["egg"], is_staple=True)
+    _log_eaten(db_session, recipe, days_ago=8)
+    _log_eaten(db_session, recipe, days_ago=2)
+
+    recently_used = meal_plan_service.get_recently_used_recipe_ids(db_session)
+    assert (utc_now() - recently_used[recipe.id]).days == 2
+
+
+# --- 2026-09-13 finding: "quick preparations preferred" was never data ------
+#
+# The catalog row sent to the model dropped prep/cook time entirely, so
+# a model told to favor a fast recipe had no way to tell one from a slow
+# one even if it wanted to. And the household's own top stated
+# constraint had no structured field anywhere -- it only ever reached
+# generation as whatever `goals` happened to say, if anything.
+
+
+def test_catalog_row_carries_prep_and_cook_time(db_session):
+    recipe = Recipe(title="Fast Tacos", default_servings=2, prep_time_minutes=10, cook_time_minutes=15)
+    db_session.add(recipe)
+    db_session.commit()
+
+    catalog = meal_plan_service.build_recipe_catalog_summary(db_session)
+    row = next(r for r in catalog if r["id"] == recipe.id)
+    assert row["prep_time_minutes"] == 10
+    assert row["cook_time_minutes"] == 15
+    assert "~25 min total" in meal_plan_service._format_recipe_catalog(catalog)
+
+
+def test_catalog_row_with_no_recorded_time_renders_as_unknown(db_session):
+    recipe = Recipe(title="Mystery Timing Dish", default_servings=2)
+    db_session.add(recipe)
+    db_session.commit()
+
+    catalog = meal_plan_service.build_recipe_catalog_summary(db_session)
+    assert "time unknown" in meal_plan_service._format_recipe_catalog(catalog)
+
+
+def test_no_max_prep_time_line_when_household_has_not_set_one():
+    assert meal_plan_service._format_max_prep_time_line(None) == ""
+
+
+def test_max_prep_time_reaches_the_built_prompt(db_session):
+    """End to end through gather_generation_context and build_generation_
+    prompt, not the formatting helper alone -- same B24.1 lesson as the
+    recency test above."""
+    db_session.add(HouseholdPreferences(household_size=2, max_prep_time_minutes=30))
+    db_session.commit()
+
+    context = meal_plan_service.gather_generation_context(
+        db_session,
+        household_size=None,
+        meal_types=["dinner"],
+        kitchen_profile_id=None,
+        entry_guidance=[],
+        notes=None,
+    )
+    prompt = meal_plan_service.build_generation_prompt(context)
+    assert "no more than 30 minutes" in prompt

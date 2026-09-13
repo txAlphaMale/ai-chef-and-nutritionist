@@ -16,7 +16,7 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal, get_db
-from app.models import GroceryListItem, HouseholdMember, InventoryItem, MealPlan, MealPlanEntry, Recipe
+from app.models import FoodLogEntry, GroceryListItem, HouseholdMember, InventoryItem, MealPlan, MealPlanEntry, Recipe
 from app.schemas.jobs import JobEnqueuedResponse
 from app.schemas.meal_plan import (
     DietQualityScoreResponse,
@@ -363,6 +363,7 @@ def create_meal_plan(payload: MealPlanCreate, db: Session = Depends(get_db)):
     db.add(plan)
     db.flush()
 
+    created_entries: list[MealPlanEntry] = []
     for entry_in in payload.entries:
         recipe_id = entry_in.recipe_id
         if recipe_id is None and entry_in.new_recipe is not None:
@@ -370,18 +371,44 @@ def create_meal_plan(payload: MealPlanCreate, db: Session = Depends(get_db)):
                 db, entry_in.new_recipe.model_dump(), source="ai_generated"
             )
             recipe_id = new_recipe.id
-        plan.entries.append(
-            MealPlanEntry(
-                day_of_week=entry_in.day_of_week,
-                meal_type=entry_in.meal_type,
-                recipe_id=recipe_id,
-                servings=entry_in.servings,
-                requested_tags=entry_in.requested_tags,
-                is_indulgence=entry_in.is_indulgence,
-                is_eating_out=entry_in.is_eating_out,
-                notes=entry_in.notes,
-            )
+        entry = MealPlanEntry(
+            day_of_week=entry_in.day_of_week,
+            meal_type=entry_in.meal_type,
+            recipe_id=recipe_id,
+            servings=entry_in.servings,
+            requested_tags=entry_in.requested_tags,
+            is_indulgence=entry_in.is_indulgence,
+            is_eating_out=entry_in.is_eating_out,
+            notes=entry_in.notes,
         )
+        plan.entries.append(entry)
+        created_entries.append(entry)
+    db.flush()  # every entry needs a real id before leftover references below can resolve
+
+    # 2026-09-13 -- generation can PROPOSE a leftover link
+    # (leftover_of_day_of_week/meal_type), but the origin entry had no id
+    # to reference until the flush just above. Resolved here, now that
+    # every entry in this same plan actually has one -- and dropped
+    # rather than trusted if the reference doesn't check out: the origin
+    # must exist in THIS plan, actually have a recipe (leftovers of an
+    # empty slot is not a thing), and come strictly earlier in the week
+    # (day, then breakfast < lunch < dinner < snack) than this slot.
+    meal_order = {"breakfast": 0, "lunch": 1, "dinner": 2, "snack": 3}
+    by_slot = {(e.day_of_week, e.meal_type): e for e in created_entries}
+    for entry_in, entry in zip(payload.entries, created_entries, strict=True):
+        origin_day = entry_in.leftover_of_day_of_week
+        origin_meal = entry_in.leftover_of_meal_type
+        if origin_day is None or origin_meal is None:
+            continue
+        origin = by_slot.get((origin_day, origin_meal))
+        if origin is None or origin.recipe_id is None:
+            continue
+        origin_key = (origin_day, meal_order.get(origin_meal, 2))
+        this_key = (entry.day_of_week, meal_order.get(entry.meal_type, 2))
+        if origin_key >= this_key:
+            continue
+        entry.leftover_of_entry_id = origin.id
+
     db.commit()
     db.refresh(plan)
 
@@ -534,8 +561,11 @@ def confirm_meal_plan_entry(
             # Loaded once for the whole recipe rather than per ingredient:
             # word-boundary matching scores against every row, so without
             # this a ten-ingredient recipe would read the full inventory
-            # table ten times.
+            # table ten times. Snapshotted before any deduction so the
+            # actual per-row delta can be recorded below for unconfirm to
+            # reverse precisely -- see MealPlanEntry.confirmed_deductions.
             inventory_rows = db.query(InventoryItem).all()
+            quantities_before = {row.id: row.quantity for row in inventory_rows}
             for ing in scaled:
                 outcome = inventory_service.deduct_by_name(
                     db, ing["ingredient_name"], ing.get("quantity"), ing.get("unit"), items=inventory_rows
@@ -560,6 +590,11 @@ def confirm_meal_plan_entry(
                             ][:5],
                         )
                     )
+            entry.confirmed_deductions = [
+                {"inventory_item_id": row.id, "delta": quantities_before[row.id] - row.quantity}
+                for row in inventory_rows
+                if row.quantity != quantities_before[row.id]
+            ]
 
     entry.is_confirmed = True
     # Backlog B17.1: confirming a planned meal also records that it was
@@ -576,6 +611,59 @@ def confirm_meal_plan_entry(
     db.refresh(entry)
     result = _to_entry_read(entry)
     result.inventory_deductions = deduction_notes
+    return result
+
+
+@router.post("/{plan_id}/entries/{entry_id}/unconfirm", response_model=MealPlanEntryRead)
+def unconfirm_meal_plan_entry(plan_id: int, entry_id: int, db: Session = Depends(get_db)):
+    """2026-09-13 finding: confirming was a true dead end -- no route back,
+    while it had already deducted inventory and (B17.1) auto-written a
+    food-log row. A misclick, or confirming the wrong day's slot in a
+    dense grid where every row looks alike, permanently committed both
+    with nothing in the app to undo it.
+
+    Reverses exactly what confirm actually did, best-effort, same posture
+    as confirm itself:
+    - Adds back the precise per-item delta recorded in
+      `entry.confirmed_deductions` (not the nominal recipe quantity --
+      see that column's docstring on why the distinction matters), for
+      any inventory row that still exists. A row deleted since, or a
+      confirm that predates this column, simply can't be restored --
+      named in `unconfirm_notes`, not silently skipped.
+    - Deletes the food-log row confirm auto-created (`meal_plan_entry_id`
+      is unique, so there is at most one) -- a household member editing
+      or adding their own log row for the same meal is untouched, this
+      only ever removes the one confirm itself created.
+    - Clears `is_confirmed` so the slot can be confirmed again.
+
+    Does not touch a leftover entry's origin confirm, and does not need
+    to: a leftover entry's own confirm never deducted or logged anything
+    in the first place (see confirm_meal_plan_entry's B5.1 note), so
+    unconfirming one has nothing to reverse beyond the flag itself."""
+    entry = db.get(MealPlanEntry, entry_id)
+    if entry is None or entry.meal_plan_id != plan_id:
+        raise HTTPException(status_code=404, detail="Meal plan entry not found")
+    if not entry.is_confirmed:
+        raise HTTPException(status_code=400, detail="Entry is not confirmed")
+
+    not_restored: list[str] = []
+    for d in entry.confirmed_deductions or []:
+        item = db.get(InventoryItem, d["inventory_item_id"])
+        if item is None:
+            not_restored.append(f"An inventory item this had deducted from (id {d['inventory_item_id']}) no longer exists, so that amount could not be restored.")
+            continue
+        item.quantity = item.quantity + d["delta"]
+    entry.confirmed_deductions = []
+
+    log_entry = db.query(FoodLogEntry).filter_by(meal_plan_entry_id=entry.id).first()
+    if log_entry is not None:
+        db.delete(log_entry)
+
+    entry.is_confirmed = False
+    db.commit()
+    db.refresh(entry)
+    result = _to_entry_read(entry)
+    result.unconfirm_notes = not_restored
     return result
 
 

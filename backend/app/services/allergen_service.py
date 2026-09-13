@@ -41,10 +41,15 @@ Known, accepted gaps:
   ingredient-name level; B3.3 (recall/allergen advisory feeds) is a
   separate, not-yet-built backlog item that's a better fit for that.
 - An ingredient explicitly labeled "<allergen>-free" (e.g. "gluten-free
-  flour") is deliberately NEVER flagged for that specific allergen (see
+  flour") never counts as a hard match for that specific allergen (see
   `_is_negated`), even though its name contains the trigger word --
-  otherwise this feature would flag the exact ingredients that make a
-  recipe actually safe, which would be worse than not checking at all.
+  flagging it as a hard conflict would treat the exact ingredients that
+  make a recipe actually safe as the problem, which would be worse than
+  not checking at all. But the name is not a verified fact either (see
+  `find_self_declared_free_matches`) -- it's surfaced as a separate,
+  non-blocking "self-declared free" category rather than silently
+  cleared, so a hallucinated or mislabeled claim doesn't defeat the one
+  check that exists to catch it.
 
 Cross-contact (`find_cross_contact_matches`, B3.2): a softer, separate
 warning category -- ingredients that aren't inherently gluten-containing
@@ -264,6 +269,11 @@ class AllergenMatch:
 class RestrictionCheckResult:
     matches: list[AllergenMatch] = field(default_factory=list)
     cross_contact_matches: list[AllergenMatch] = field(default_factory=list)
+    # 2026-09-13 finding: an ingredient name is not a verified fact, and
+    # `_is_negated` used to let one silence this check completely (see
+    # find_self_declared_free_matches below). Same posture as cross-contact
+    # -- informational, never blocks a confirm on its own.
+    self_declared_free_matches: list[AllergenMatch] = field(default_factory=list)
 
     @property
     def has_conflict(self) -> bool:
@@ -276,6 +286,7 @@ class RestrictionCheckResult:
         return {
             "matches": [vars(m) for m in self.matches],
             "cross_contact_matches": [vars(m) for m in self.cross_contact_matches],
+            "self_declared_free_matches": [vars(m) for m in self.self_declared_free_matches],
         }
 
 
@@ -315,6 +326,38 @@ def find_allergen_matches(ingredient_names: list[str], restricted_allergens: lis
     return matches
 
 
+def find_self_declared_free_matches(ingredient_names: list[str], restricted_allergens: list[str]) -> list[AllergenMatch]:
+    """Ingredients whose own name claims to be free of a restricted
+    allergen (e.g. "gluten-free flour") and would otherwise match that
+    allergen's keywords -- exactly the hits `find_allergen_matches` drops
+    via `_is_negated`, surfaced here instead of erased outright.
+
+    2026-09-13 finding: an ingredient name is not a verified fact. It can
+    come from a source page's own labeling, a model hallucinating during
+    recipe generation (`new_recipe`, never checked against any source
+    text the way an import's copied lines are), or a household member
+    typing what a real package said -- and only the last of those is
+    something this app has any standing to trust. Silently clearing the
+    match, which is what this module did before this function existed,
+    meant a mislabeled or invented "gluten-free flour" made the one
+    deterministic check this app runs specifically to catch that just...
+    not run, for the exact ingredient a false claim would be about. This
+    function doesn't block anything -- same posture as cross-contact
+    matches -- it surfaces the claim so a household can judge it, instead
+    of letting the claim silently judge itself."""
+    matches: list[AllergenMatch] = []
+    for allergen in restricted_allergens:
+        pattern = _ALLERGEN_PATTERNS.get(allergen)
+        if pattern is None:
+            continue
+        for name in ingredient_names:
+            if not name or not _is_negated(allergen, name):
+                continue
+            for keyword in _find_keyword_hits(pattern, name):
+                matches.append(AllergenMatch(allergen=allergen, ingredient_name=name, matched_keyword=keyword))
+    return matches
+
+
 def find_cross_contact_matches(
     ingredient_names: list[str], restricted_allergens: list[str], gluten_observance_level: str | None
 ) -> list[AllergenMatch]:
@@ -348,6 +391,7 @@ def check_ingredients(
         cross_contact_matches=find_cross_contact_matches(
             ingredient_names, restricted_allergens, gluten_observance_level
         ),
+        self_declared_free_matches=find_self_declared_free_matches(ingredient_names, restricted_allergens),
     )
 
 

@@ -31,6 +31,15 @@ class HouseholdPreferencesUpdate(BaseModel):
     # Backlog B5.5 -- free text, no fixed taxonomy to validate against
     # (see the model column's own docstring for why).
     pantry_staples: list[str] | None = None
+    # 2026-09-13 -- None means no constraint stated (unset by default).
+    max_prep_time_minutes: int | None = None
+
+    @field_validator("max_prep_time_minutes")
+    @classmethod
+    def _validate_max_prep_time(cls, v: int | None) -> int | None:
+        if v is not None and v <= 0:
+            raise ValueError("max_prep_time_minutes must be positive")
+        return v
 
     @field_validator("restricted_allergens")
     @classmethod
@@ -70,6 +79,7 @@ class HouseholdPreferencesRead(BaseModel):
     gluten_observance_level: str | None = None
     dietary_pattern: str | None = None
     pantry_staples: list[str] = Field(default_factory=list)
+    max_prep_time_minutes: int | None = None
     created_at: datetime
     updated_at: datetime
 

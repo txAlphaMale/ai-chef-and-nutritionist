@@ -113,6 +113,7 @@ export default function HealthPage() {
         dietary_restrictions: (prefs.dietary_restrictions || []).join(", "),
         goals: prefs.goals || "",
         indulgence_frequency: prefs.indulgence_frequency,
+        max_prep_time_minutes: prefs.max_prep_time_minutes ?? "",
         notes: prefs.notes || "",
         restricted_allergens: prefs.restricted_allergens || [],
         gluten_observance_level: prefs.gluten_observance_level || "",
@@ -165,6 +166,7 @@ export default function HealthPage() {
         dietary_restrictions: prefsForm.dietary_restrictions.split(",").map((s) => s.trim()).filter(Boolean),
         goals: prefsForm.goals || null,
         indulgence_frequency: prefsForm.indulgence_frequency,
+        max_prep_time_minutes: prefsForm.max_prep_time_minutes ? Number(prefsForm.max_prep_time_minutes) : null,
         notes: prefsForm.notes || null,
         restricted_allergens: prefsForm.restricted_allergens,
         gluten_observance_level: prefsForm.restricted_allergens.includes("gluten")
@@ -180,6 +182,7 @@ export default function HealthPage() {
         gluten_observance_level: updated.gluten_observance_level || "",
         dietary_pattern: updated.dietary_pattern || "",
         pantry_staples: (updated.pantry_staples || []).join(", "),
+        max_prep_time_minutes: updated.max_prep_time_minutes ?? "",
       }));
     } catch (e) {
       setError(e.message);
@@ -503,6 +506,17 @@ export default function HealthPage() {
                   <option value="biweekly">biweekly</option>
                   <option value="rarely">rarely</option>
                 </select>
+              </label>
+              <label>
+                Max prep+cook time (minutes)
+                <input
+                  type="number"
+                  min="1"
+                  placeholder="no limit"
+                  value={prefsForm.max_prep_time_minutes}
+                  onChange={(e) => setPrefsForm((f) => ({ ...f, max_prep_time_minutes: e.target.value }))}
+                />
+                <span className="hint">Steers weekly generation toward faster recipes. Leave blank for no limit.</span>
               </label>
             </div>
             <label className="field-block">

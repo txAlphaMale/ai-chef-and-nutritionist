@@ -362,6 +362,15 @@ body {
   color: var(--color-danger);
 }
 
+/* 2026-09-13 -- the Inventory priority star, toggled inline instead of
+   through the full edit form. No underline on a glyph; slightly larger
+   so ★/☆ reads clearly at a glance. */
+.priority-toggle {
+  text-decoration: none;
+  font-size: var(--font-lg);
+  margin-right: 0;
+}
+
 .btn-link:disabled {
   color: var(--color-text-muted, #888);
   cursor: not-allowed;

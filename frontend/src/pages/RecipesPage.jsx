@@ -72,6 +72,7 @@ export default function RecipesPage() {
     setImportWarnings({
       matches: importJob.result.restriction_warnings,
       crossContactMatches: importJob.result.cross_contact_warnings,
+      selfDeclaredFreeMatches: importJob.result.self_declared_free_warnings,
     });
     setImportProvenance(importJob.result.ingredient_provenance || null);
     setImportInstructionWarnings(importJob.result.instruction_warnings || []);
@@ -527,6 +528,7 @@ export default function RecipesPage() {
             <RestrictionWarnings
               matches={importWarnings.matches}
               crossContactMatches={importWarnings.crossContactMatches}
+              selfDeclaredFreeMatches={importWarnings.selfDeclaredFreeMatches}
               title="This recipe's ingredients conflict with a household restriction"
             />
           )}

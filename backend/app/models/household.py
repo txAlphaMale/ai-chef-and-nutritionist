@@ -72,6 +72,22 @@ class HouseholdPreferences(Base, TimestampMixin):
     # rigor, same tradeoff already made for guess_grocery_category.
     pantry_staples: Mapped[list] = mapped_column(JSON, default=list)
 
+    # 2026-09-13 finding: "quick preparations preferred" -- this
+    # household's own stated top constraint (see CLAUDE.md's household-
+    # context section) -- had no structured representation anywhere in
+    # the generation loop. It only ever reached the model as whatever
+    # `goals` happened to say, if anything, and the recipe-catalog row
+    # sent to generation didn't even include prep/cook time, so the model
+    # had no way to tell a fast recipe from a slow one even if it wanted
+    # to favor one. None means no constraint stated (the default for a
+    # household that hasn't set one, and for anyone cloning this repo who
+    # doesn't share this preference) -- generation behaves exactly as it
+    # did before this field existed. When set, it becomes a real
+    # constraint in the prompt (see meal_plan_service._format_prep_time_
+    # section), not just a number sitting unused next to indulgence_
+    # frequency and dietary_pattern.
+    max_prep_time_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
 
 class HouseholdMember(Base, TimestampMixin):
     __tablename__ = "household_members"

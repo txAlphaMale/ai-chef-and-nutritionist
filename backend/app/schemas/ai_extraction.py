@@ -224,6 +224,17 @@ class ExtractedMealPlanEntry(BaseModel):
     requested_tags: list[str] = Field(default_factory=list)
     is_indulgence: bool = False
     notes: str | None = None
+    # 2026-09-13 -- generation's own leftover proposal: the day_of_week/
+    # meal_type of an EARLIER slot in this same plan this one is
+    # leftovers of. Neither entry has a real database id yet at
+    # generation time, so this is a same-batch reference the backend
+    # resolves once both entries actually exist -- see
+    # routers/meal_plan.py's create_meal_plan (resolution) and
+    # meal_plan_service.MEAL_PLAN_PROMPT_TEMPLATE (the instruction this
+    # answers). Both null (by far the common case) means this slot is
+    # its own separate cooking.
+    leftover_of_day_of_week: int | None = Field(default=None, ge=0, le=6)
+    leftover_of_meal_type: Literal["breakfast", "lunch", "dinner", "snack"] | None = None
 
 
 class ExtractedMealPlan(BaseModel):

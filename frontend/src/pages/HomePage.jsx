@@ -34,13 +34,60 @@ import { kgToLbs } from "../utils/units";
 export default function HomePage() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
+  // 2026-09-13 finding: this card answered "what's for dinner" in one
+  // glance but offered no way to act on it -- the fastest real path from
+  // here to "confirmed" was Home -> recipe -> Meal Plan -> find the
+  // entry -> confirm. `busyEntryId` disables only the row being acted on,
+  // not the whole card, since a household of more than one person could
+  // otherwise have one person's click block another's.
+  const [busyEntryId, setBusyEntryId] = useState(null);
+  const [actionError, setActionError] = useState(null);
+
+  function refresh() {
+    return api
+      .get("/system/dashboard")
+      .then((d) => {
+        setData(d);
+        setError(null);
+      })
+      .catch((e) => setError(e.message));
+  }
 
   useEffect(() => {
-    api
-      .get("/system/dashboard")
-      .then(setData)
-      .catch((e) => setError(e.message));
+    refresh();
   }, []);
+
+  async function handleConfirm(entry) {
+    setBusyEntryId(entry.entry_id);
+    setActionError(null);
+    try {
+      await api.post(`/meal-plans/${data.meal_plan.plan_id}/entries/${entry.entry_id}/confirm`, {});
+      await refresh();
+    } catch (e) {
+      if (e.status === 409) {
+        setActionError(
+          `${entry.recipe_title || "This meal"} conflicts with a household restriction -- resolve it from the Meal Plan page.`
+        );
+      } else {
+        setActionError(e.message);
+      }
+    } finally {
+      setBusyEntryId(null);
+    }
+  }
+
+  async function handleUnconfirm(entry) {
+    setBusyEntryId(entry.entry_id);
+    setActionError(null);
+    try {
+      await api.post(`/meal-plans/${data.meal_plan.plan_id}/entries/${entry.entry_id}/unconfirm`, {});
+      await refresh();
+    } catch (e) {
+      setActionError(e.message);
+    } finally {
+      setBusyEntryId(null);
+    }
+  }
 
   if (error) {
     return (
@@ -117,7 +164,9 @@ export default function HomePage() {
                 <li key={entry.entry_id}>
                   <span className="tag">{entry.meal_type}</span>{" "}
                   {entry.recipe_id ? (
-                    <Link to={`/recipes/${entry.recipe_id}`}>
+                    <Link
+                      to={`/recipes/${entry.recipe_id}?servings=${entry.servings}&planId=${data.meal_plan.plan_id}&entryId=${entry.entry_id}`}
+                    >
                       <strong>{entry.recipe_title}</strong>
                     </Link>
                   ) : (
@@ -127,10 +176,29 @@ export default function HomePage() {
                   {entry.is_confirmed && <span className="tag">cooked</span>}
                   {entry.is_skipped && <span className="tag">skipped</span>}
                   {entry.is_eating_out && !entry.is_skipped && <span className="tag">out</span>}
+                  {!entry.is_confirmed && !entry.is_skipped && (
+                    <button
+                      className="btn-link"
+                      onClick={() => handleConfirm(entry)}
+                      disabled={busyEntryId === entry.entry_id}
+                    >
+                      We made this
+                    </button>
+                  )}
+                  {entry.is_confirmed && (
+                    <button
+                      className="btn-link"
+                      onClick={() => handleUnconfirm(entry)}
+                      disabled={busyEntryId === entry.entry_id}
+                    >
+                      Undo
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
           )}
+          {actionError && <p className="error-text">{actionError}</p>}
           {plan.plan_id && (
             <p className="hint dashboard-week-line">
               This week: {plan.confirmed} cooked, {plan.planned} still planned, {plan.skipped} skipped

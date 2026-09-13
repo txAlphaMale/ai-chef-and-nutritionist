@@ -159,6 +159,14 @@ export default function MealPlanPage() {
         // only at this stage (the entry isn't saved yet).
         restriction_warnings: e.restriction_warnings || [],
         cross_contact_warnings: e.cross_contact_warnings || [],
+        self_declared_free_warnings: e.self_declared_free_warnings || [],
+        // 2026-09-13 -- generation's own leftover proposal (day_of_week/
+        // meal_type of an earlier slot in this same plan, since neither
+        // has a real id yet). Passed straight through to POST /meal-plans
+        // unedited -- create_meal_plan resolves it to a real
+        // leftover_of_entry_id once every entry in the batch has one.
+        leftover_of_day_of_week: e.leftover_of_day_of_week ?? null,
+        leftover_of_meal_type: e.leftover_of_meal_type ?? null,
       })),
     });
     generateJob.clear();
@@ -188,6 +196,8 @@ export default function MealPlanPage() {
           notes: e.notes || null,
           recipe_id: e.selection && e.selection !== "new" ? Number(e.selection) : null,
           new_recipe: e.selection === "new" ? e.new_recipe : null,
+          leftover_of_day_of_week: e.leftover_of_day_of_week ?? null,
+          leftover_of_meal_type: e.leftover_of_meal_type ?? null,
         })),
       };
       const created = await api.post("/meal-plans", payload);
@@ -378,6 +388,14 @@ export default function MealPlanPage() {
               <div className="form-row preview-entry-row">
                 <span className="preview-entry-label">
                   {DAY_NAMES[entry.day_of_week]} <span className="tag">{entry.meal_type}</span>
+                  {entry.leftover_of_day_of_week != null && entry.leftover_of_meal_type != null && (
+                    <span
+                      className="tag"
+                      title="Proposed by generation -- confirm the plan as-is to link it, or clear the recipe selection above to skip"
+                    >
+                      leftovers of {DAY_NAMES[entry.leftover_of_day_of_week]} {entry.leftover_of_meal_type}
+                    </span>
+                  )}
                 </span>
                 <select
                   value={entry.selection}
@@ -415,7 +433,11 @@ export default function MealPlanPage() {
                   indulgence
                 </label>
               </div>
-              <RestrictionWarnings matches={entry.restriction_warnings} crossContactMatches={entry.cross_contact_warnings} />
+              <RestrictionWarnings
+                matches={entry.restriction_warnings}
+                crossContactMatches={entry.cross_contact_warnings}
+                selfDeclaredFreeMatches={entry.self_declared_free_warnings}
+              />
             </div>
           ))}
           <div className="form-actions">

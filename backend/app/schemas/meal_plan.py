@@ -94,6 +94,20 @@ class MealPlanEntryCreate(MealPlanEntryBase):
     # the ride on the reviewed-and-resubmitted preview payload.
     restriction_warnings: list[RestrictionMatchRead] = Field(default_factory=list)
     cross_contact_warnings: list[RestrictionMatchRead] = Field(default_factory=list)
+    self_declared_free_warnings: list[RestrictionMatchRead] = Field(default_factory=list)
+    # 2026-09-13 -- generation's own leftover proposal: the day_of_week/
+    # meal_type of an earlier slot IN THIS SAME CREATE PAYLOAD this one is
+    # leftovers of. Distinct from the inherited `leftover_of_entry_id`
+    # (which links two ALREADY-EXISTING entries after the fact, e.g. via
+    # the manual picker in MealPlanEntryRow) -- neither entry has a real
+    # id yet when generation proposes this. Resolved to a real
+    # `leftover_of_entry_id` in create_meal_plan, once every entry in the
+    # batch has actually been inserted; a reference that doesn't resolve
+    # (bad day/meal_type, origin has no recipe, origin isn't actually
+    # earlier in the week) is dropped rather than trusted, same posture
+    # as an invalid recipe_id.
+    leftover_of_day_of_week: int | None = Field(default=None, ge=0, le=6)
+    leftover_of_meal_type: str | None = None
 
 
 class MealPlanEntryConfirmRequest(BaseModel):
@@ -180,6 +194,12 @@ class MealPlanEntryRead(MealPlanEntryBase):
     # entry leaves it empty. Not persisted -- it describes what one
     # confirmation did, not a property of the entry.
     inventory_deductions: list[InventoryDeductionNote] = Field(default_factory=list)
+    # 2026-09-13 -- populated only by the unconfirm endpoint. An inventory
+    # row deleted since the original confirm (or a confirm recorded before
+    # MealPlanEntry.confirmed_deductions existed) can't be restored;
+    # reported here rather than silently reversing everything it can and
+    # saying nothing about what it couldn't.
+    unconfirm_notes: list[str] = Field(default_factory=list)
 
 
 class MealPlanBase(BaseModel):

@@ -13,9 +13,13 @@ output often wraps JSON in prose or markdown fences.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
+from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 
-from app.models import HouseholdPreferences, InventoryItem, KitchenProfile, MealPlan, Recipe
+from app.models import FoodLogEntry, HouseholdPreferences, InventoryItem, KitchenProfile, MealPlan, Recipe
+from app.models.base import utc_now
 from app.schemas.ai_extraction import ExtractedMealPlan, schema_of
 from app.services import (
     allergen_service,
@@ -67,15 +71,56 @@ CATALOG_HEAD_LIMIT = 40
 CATALOG_RETRIEVED_LIMIT = 20
 
 
-def _catalog_row(recipe: Recipe) -> dict:
-    return {
+# 2026-09-13 finding: the catalog HEAD is always the same top-40 by
+# staple/rating, in the same order, every week, with nothing telling the
+# model "you just cooked this." Left alone, generation has an active pull
+# toward the same handful of staples (the instruction below already says
+# "especially staples") and nothing pulling back, so a household's plans
+# converge on repeating a small rotation rather than using the catalog it
+# actually has. Ten days rather than seven: a weekly plan can slip a few
+# days in either direction, and a recipe eaten last Saturday showing up
+# again this Monday is still a repeat worth flagging.
+RECENTLY_USED_WINDOW_DAYS = 10
+
+
+def get_recently_used_recipe_ids(db: Session, days: int = RECENTLY_USED_WINDOW_DAYS) -> dict[int, object]:
+    """recipe_id -> most recent eaten_at within the window, from the food
+    log (backlog B17.1 -- real intake, not just what was planned: a
+    planned meal that was skipped or eaten out never happened and
+    shouldn't count against variety). One row per recipe even if eaten
+    more than once in the window, via MAX -- the most recent date is
+    what matters for "how fresh is this in the household's memory."""
+    cutoff = utc_now() - timedelta(days=days)
+    rows = (
+        db.query(FoodLogEntry.recipe_id, func.max(FoodLogEntry.eaten_at))
+        .filter(FoodLogEntry.recipe_id.isnot(None), FoodLogEntry.eaten_at >= cutoff)
+        .group_by(FoodLogEntry.recipe_id)
+        .all()
+    )
+    return dict(rows)
+
+
+def _catalog_row(recipe: Recipe, recently_used: dict[int, object] | None = None) -> dict:
+    row = {
         "id": recipe.id,
         "title": recipe.title,
         "default_servings": recipe.default_servings,
         "is_staple": recipe.is_staple,
         "rating": recipe.rating,
         "tags": [t.name for t in recipe.tags],
+        # 2026-09-13 finding: this row is the model's ONLY view of a saved
+        # recipe during generation, and it dropped prep/cook time
+        # entirely -- so a model asked to favor a fast recipe had no way
+        # to tell a 15-minute one from a 90-minute one even if it wanted
+        # to. Both may be None (never recorded on import/entry); rendered
+        # as "time unknown" rather than guessed.
+        "prep_time_minutes": recipe.prep_time_minutes,
+        "cook_time_minutes": recipe.cook_time_minutes,
     }
+    eaten_at = (recently_used or {}).get(recipe.id)
+    if eaten_at is not None:
+        row["days_since_eaten"] = max(0, (utc_now() - eaten_at).days)
+    return row
 
 
 def build_catalog_retrieval_query(priority_ingredients: list[dict] | None, slots: list[dict] | None) -> str:
@@ -122,7 +167,15 @@ def build_recipe_catalog_summary(
     priority ingredients and slot guidance, deduplicated. The caller is told
     the total separately (see `build_generation_context`) so the prompt can
     say the list is partial rather than implying it is everything.
+
+    2026-09-13: each row also carries `days_since_eaten` when the food log
+    has it in the last `RECENTLY_USED_WINDOW_DAYS` -- the head's own
+    ordering is deliberately UNCHANGED (a staple stays worth showing
+    whether or not it was just cooked), so this is the model's only signal
+    for "we just had this," rendered per-row by `_format_recipe_catalog`
+    and reinforced by the fixed instruction in MEAL_PLAN_PROMPT_TEMPLATE.
     """
+    recently_used = get_recently_used_recipe_ids(db)
     recipes = (
         db.query(Recipe)
         .options(selectinload(Recipe.tags))
@@ -139,9 +192,7 @@ def build_recipe_catalog_summary(
                 recipes.append(recipe)
                 seen.add(recipe.id)
 
-    return [
-        _catalog_row(r) for r in recipes
-    ]
+    return [_catalog_row(r, recently_used) for r in recipes]
 
 
 def build_priority_ingredients_summary(db: Session, limit: int = 15) -> list[dict]:
@@ -190,6 +241,7 @@ def gather_generation_context(
             household.dietary_pattern if household else None
         ),
         "indulgence_frequency": (household.indulgence_frequency if household else "weekly") or "weekly",
+        "max_prep_time_minutes": household.max_prep_time_minutes if household else None,
         "kitchen_name": kitchen.name if kitchen else None,
         "kitchen_profile_id": kitchen.id if kitchen else None,
         "equipment": (kitchen.equipment if kitchen else []) or [],
@@ -265,12 +317,23 @@ plus any tags of the chosen/proposed recipe that are relevant
 - "is_indulgence": true for only as many meals across the whole week as \
 the indulgence frequency below implies is reasonable; false otherwise
 - "notes": short string or null
+- "leftover_of_day_of_week"/"leftover_of_meal_type": this household \
+welcomes leftovers -- if and ONLY IF this slot's food is meant to be \
+eaten as leftovers from an EARLIER slot in THIS SAME plan (no new \
+cooking, just reheating/repacking what an earlier slot already made \
+extra of), set both to that earlier slot's day_of_week/meal_type and \
+give this slot the SAME "recipe_id" as that earlier slot (so the \
+household can see what they are actually eating). Both null otherwise \
+-- the common case, and the only valid value when this slot has its own \
+separate cooking. When you do propose one, consider sizing the ORIGIN \
+slot's "servings" above the household size so there is actually enough \
+left over.
 
 Household: {household_size} people. Dietary restrictions/goals: \
 {dietary_restrictions}. {goals_line}Indulgence frequency: \
 {indulgence_frequency} (roughly how often an indulgent/treat meal is \
 appropriate across the whole plan -- most meals should still be \
-balanced and nutritious).
+balanced and nutritious). {max_prep_time_line}
 {dietary_pattern_section}{prep_day_section}
 
 Kitchen/equipment currently in use ({kitchen_name}): {equipment}. Do \
@@ -281,9 +344,14 @@ time, or explicitly flagged by the household) -- work a sensible subset \
 of these into the week without overusing any single one:
 {priority_ingredients}
 
-Existing recipe catalog (id, title, tags, staple/rating){catalog_scope} -- \
+Existing recipe catalog (id, title, tags, staple/rating, total prep+cook \
+time, and how recently eaten if within the last {recently_used_window_days} \
+days){catalog_scope} -- \
 STRONGLY prefer reusing a good-fit id from here, especially staples, over \
-proposing a new recipe for every slot:
+proposing a new recipe for every slot. For variety, avoid using a recipe \
+marked as recently eaten for more than one slot this week unless nothing \
+else in the catalog is a comparably good fit -- a staple is still worth \
+reusing occasionally, just not in back-to-back weeks by default:
 {recipe_catalog}
 {health_section}{knowledge_section}
 Meal slots to plan, with any specific guidance for that slot:
@@ -334,6 +402,14 @@ def _format_catalog_scope(shown: int, total: int | None) -> str:
     )
 
 
+def _format_total_time(r: dict) -> str:
+    prep = r.get("prep_time_minutes")
+    cook = r.get("cook_time_minutes")
+    if prep is None and cook is None:
+        return "time unknown"
+    return f"~{(prep or 0) + (cook or 0)} min total"
+
+
 def _format_recipe_catalog(catalog: list[dict]) -> str:
     if not catalog:
         return "(catalog is empty -- propose a new_recipe for every slot)"
@@ -342,7 +418,14 @@ def _format_recipe_catalog(catalog: list[dict]) -> str:
         tags = ", ".join(r.get("tags") or []) or "no tags"
         staple = "staple" if r.get("is_staple") else "not staple"
         rating = f"rated {r['rating']}/5" if r.get("rating") else "unrated"
-        lines.append(f"- id={r['id']}: {r['title']} ({staple}, {rating}, tags: {tags})")
+        recency = ""
+        if "days_since_eaten" in r:
+            days = r["days_since_eaten"]
+            recency = ", eaten today" if days == 0 else f", eaten {days}d ago"
+        lines.append(
+            f"- id={r['id']}: {r['title']} ({staple}, {rating}, {_format_total_time(r)}, "
+            f"tags: {tags}{recency})"
+        )
     return "\n".join(lines)
 
 
@@ -367,6 +450,22 @@ def _format_health_section(health_summary: str | None) -> str:
         "appropriately-portioned, nutrient-dense choices where relevant -- "
         "do not mention these numbers directly to the user, just let them "
         "quietly steer meal selection):\n" + health_summary + "\n"
+    )
+
+
+def _format_max_prep_time_line(minutes: int | None) -> str:
+    """2026-09-13 finding: "quick preparations preferred" -- read
+    HouseholdPreferences.max_prep_time_minutes's own docstring for the
+    fuller context -- had no structured lever anywhere in generation.
+    Empty string (no line at all) when unset, same as every other
+    optional preference in this prompt."""
+    if not minutes:
+        return ""
+    return (
+        f"This household prefers meals to take no more than {minutes} minutes of prep+cook time "
+        "combined, especially on weeknights -- weigh this alongside the catalog's own timing and "
+        "the priority-ingredient guidance below, and say so in a slot's \"notes\" if a genuinely "
+        "good fit runs over."
     )
 
 
@@ -444,10 +543,12 @@ def build_generation_prompt(context: dict) -> str:
         dietary_pattern_section=_format_dietary_pattern_section(context.get("dietary_pattern_guidance")),
         prep_day_section=_format_prep_day_section(context.get("prep_day")),
         indulgence_frequency=context.get("indulgence_frequency") or "weekly",
+        max_prep_time_line=_format_max_prep_time_line(context.get("max_prep_time_minutes")),
         kitchen_name=context.get("kitchen_name") or "unspecified kitchen",
         equipment=", ".join(context.get("equipment") or []) or "unspecified",
         priority_ingredients=_format_priority_ingredients(context.get("priority_ingredients") or []),
         recipe_catalog=_format_recipe_catalog(context.get("recipe_catalog") or []),
+        recently_used_window_days=RECENTLY_USED_WINDOW_DAYS,
         catalog_scope=_format_catalog_scope(
             len(context.get("recipe_catalog") or []), context.get("recipe_catalog_total")
         ),
@@ -488,6 +589,21 @@ def parse_meal_plan_response(raw_text: str) -> list[dict]:
         if isinstance(raw_new_recipe, dict) and raw_new_recipe.get("title"):
             new_recipe = recipe_service.coerce_recipe_fields(raw_new_recipe)
 
+        # 2026-09-13 -- generation's leftover proposal. Parsed permissively
+        # here (bad/partial values just fall back to None, same posture as
+        # every other field in this function); real validation -- does the
+        # origin slot actually exist, actually have a recipe, and come
+        # strictly earlier in the week -- happens in create_meal_plan,
+        # once real entry ids exist to check against.
+        leftover_day = _safe_int(e.get("leftover_of_day_of_week"))
+        if leftover_day is not None and not (0 <= leftover_day <= 6):
+            leftover_day = None
+        leftover_meal = str(e.get("leftover_of_meal_type") or "").strip().lower() or None
+        if leftover_meal not in MEAL_TYPE_VALUES:
+            leftover_meal = None
+        if leftover_day is None or leftover_meal is None:
+            leftover_day = leftover_meal = None
+
         entries.append(
             {
                 "day_of_week": day,
@@ -498,6 +614,8 @@ def parse_meal_plan_response(raw_text: str) -> list[dict]:
                 "requested_tags": [str(t).strip().lower() for t in (e.get("requested_tags") or []) if str(t).strip()],
                 "is_indulgence": bool(e.get("is_indulgence")),
                 "notes": e.get("notes") or None,
+                "leftover_of_day_of_week": leftover_day,
+                "leftover_of_meal_type": leftover_meal,
             }
         )
     return entries
@@ -519,7 +637,8 @@ def attach_restriction_warnings(db: Session, entries: list[dict]) -> list[dict]:
     """Backlog B3.1: runs the deterministic allergen check against each
     generated entry's actual ingredients (the catalog recipe's, if one
     was chosen, otherwise the proposed new_recipe's) and attaches
-    `restriction_warnings`/`cross_contact_warnings` to the entry dict, so
+    `restriction_warnings`/`cross_contact_warnings`/
+    `self_declared_free_warnings` to the entry dict, so
     a conflict is visible in the generation review step -- the same
     "verify what the model did, don't just trust its instructions"
     discipline applied at recipe import (routers/recipes.py) and recipe
@@ -545,6 +664,7 @@ def attach_restriction_warnings(db: Session, entries: list[dict]) -> list[dict]:
         check = allergen_service.check_household_restrictions(db, ingredient_names, restrictions)
         e["restriction_warnings"] = [vars(m) for m in check.matches]
         e["cross_contact_warnings"] = [vars(m) for m in check.cross_contact_matches]
+        e["self_declared_free_warnings"] = [vars(m) for m in check.self_declared_free_matches]
     return entries
 
 

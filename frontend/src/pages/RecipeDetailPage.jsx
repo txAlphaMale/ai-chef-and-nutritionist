@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, backendOrigin } from "../api";
 import InfoTip from "../components/InfoTip";
 import DerivedTags from "../components/DerivedTags";
@@ -91,8 +91,24 @@ const UNIT_SYSTEM_OPTIONS = [
 export default function RecipeDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  // 2026-09-13 finding: this page always seeded servings from the
+  // recipe's OWN default, so landing here from a meal-plan entry bumped
+  // to e.g. 3 servings for guests silently showed default-servings
+  // quantities instead -- including in Cook Mode, which reads `recipe`
+  // straight from this state. `?servings=` (set by MealPlanEntryRow/
+  // HomePage's recipe links) is read once on mount so it wins over the
+  // recipe's own default when the caller actually knows better.
   const [recipe, setRecipe] = useState(null);
-  const [servings, setServings] = useState(null);
+  const [servings, setServings] = useState(() => {
+    const fromUrl = searchParams.get("servings");
+    return fromUrl ? Number(fromUrl) || null : null;
+  });
+  // Set only when arriving from a meal-plan entry's own recipe link --
+  // lets Cook Mode confirm that exact entry directly instead of only
+  // telling the household to go find it on the Meal Plan page.
+  const cookModePlanId = searchParams.get("planId");
+  const cookModeEntryId = searchParams.get("entryId");
   const [error, setError] = useState(null);
   const [editing, setEditing] = useState(false);
   const [computing, setComputing] = useState(false);
@@ -147,7 +163,7 @@ export default function RecipeDetailPage() {
       } catch {
         // Non-fatal -- falls back to "original" for this view.
       }
-      load(undefined, initialSystem);
+      load(servings ?? undefined, initialSystem);
     })();
     api.get(`/recipes/${id}/cost`).then(setCost).catch(() => setCost(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -221,7 +237,14 @@ export default function RecipeDetailPage() {
   }
 
   if (cookMode) {
-    return <CookMode recipe={recipe} onExit={() => setCookMode(false)} />;
+    return (
+      <CookMode
+        recipe={recipe}
+        planId={cookModePlanId}
+        entryId={cookModeEntryId}
+        onExit={() => setCookMode(false)}
+      />
+    );
   }
 
   return (
@@ -244,7 +267,11 @@ export default function RecipeDetailPage() {
       )}
       {recipe.description && <p>{recipe.description}</p>}
 
-      <RestrictionWarnings matches={recipe.restriction_warnings} crossContactMatches={recipe.cross_contact_warnings} />
+      <RestrictionWarnings
+        matches={recipe.restriction_warnings}
+        crossContactMatches={recipe.cross_contact_warnings}
+        selfDeclaredFreeMatches={recipe.self_declared_free_warnings}
+      />
 
       <div className="recipe-meta">
         <span className="tag">Prep: {recipe.prep_time_minutes ?? "?"} min</span>

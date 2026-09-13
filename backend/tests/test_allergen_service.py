@@ -94,6 +94,35 @@ def test_negation_does_not_suppress_a_different_allergen():
     assert allergens_hit == {"tree_nuts"}
 
 
+# --- find_self_declared_free_matches (2026-09-13) --------------------------
+#
+# `find_allergen_matches` drops these into silence via `_is_negated`; this
+# is the function that catches what it drops.
+
+
+def test_self_declared_free_surfaces_what_negation_hid():
+    matches = ag.find_self_declared_free_matches(["gluten-free flour"], ["gluten"])
+    assert len(matches) == 1
+    assert matches[0].allergen == "gluten"
+    assert matches[0].ingredient_name == "gluten-free flour"
+    assert matches[0].matched_keyword == "flour"
+    # And find_allergen_matches still reports nothing for the same input --
+    # this is additive, not a change to the hard-match behaviour.
+    assert ag.find_allergen_matches(["gluten-free flour"], ["gluten"]) == []
+
+
+def test_self_declared_free_empty_when_nothing_negated():
+    matches = ag.find_self_declared_free_matches(["wheat flour"], ["gluten"])
+    assert matches == []
+
+
+def test_self_declared_free_only_covers_the_negated_allergen():
+    # "dairy-free" negates milk, not wheat -- the wheat hit belongs in the
+    # hard-match list, not here.
+    matches = ag.find_self_declared_free_matches(["dairy-free wheat cracker"], ["milk", "wheat"])
+    assert {m.allergen for m in matches} == {"milk"}
+
+
 # --- find_cross_contact_matches (B3.2) -------------------------------------
 
 
@@ -132,6 +161,7 @@ def test_check_ingredients_empty_restrictions_returns_empty_result():
     result = ag.check_ingredients(["wheat flour", "oats"], [])
     assert result.matches == []
     assert result.cross_contact_matches == []
+    assert result.self_declared_free_matches == []
     assert result.has_conflict is False
 
 
@@ -156,9 +186,19 @@ def test_check_ingredients_cross_contact_alone_does_not_set_has_conflict():
 def test_restriction_check_result_to_dict_shape():
     result = ag.check_ingredients(["wheat flour"], ["gluten"])
     d = result.to_dict()
-    assert set(d.keys()) == {"matches", "cross_contact_matches"}
+    assert set(d.keys()) == {"matches", "cross_contact_matches", "self_declared_free_matches"}
     assert d["matches"][0]["allergen"] == "gluten"
     assert d["matches"][0]["ingredient_name"] == "wheat flour"
+
+
+def test_check_ingredients_populates_self_declared_free_matches():
+    result = ag.check_ingredients(["gluten-free flour", "wheat bread"], ["gluten"])
+    assert {m.ingredient_name for m in result.matches} == {"wheat bread"}
+    assert {m.ingredient_name for m in result.self_declared_free_matches} == {"gluten-free flour"}
+    # Informational only -- does not on its own make has_conflict True
+    # beyond whatever the hard match ("wheat bread") already does.
+    result_only_self_declared = ag.check_ingredients(["gluten-free flour"], ["gluten"])
+    assert result_only_self_declared.has_conflict is False
 
 
 # --- check_household_restrictions (DB-backed convenience wrapper) --------

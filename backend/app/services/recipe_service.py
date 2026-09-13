@@ -452,6 +452,37 @@ def split_absence_claim_tags(tags: list[str]) -> tuple[list[str], list[str]]:
     return kept, dropped
 
 
+# 2026-09-13 finding: the gate above only ran inside the AI-response
+# parsers (parse_recipe_response, parse_meal_plan_response's new_recipe
+# path) -- never at the actual write endpoints. That worked only because
+# every current frontend flow happens to route through a parser first, a
+# convention the write endpoints themselves have no way to verify. This
+# is the same filter, applied at the one place a bypass can't get around:
+# immediately before a recipe's tags are persisted, keyed on the recipe's
+# own declared `source` rather than on which code path called it.
+MANUAL_SOURCE = "manual"
+
+
+def filter_tags_for_source(tags: list[str], source: str) -> list[str]:
+    """A household member entering `source="manual"` is asserting a fact
+    about food it actually cooked and is entitled to make -- those tags
+    pass through untouched, same as always. Anything else (import, chat,
+    generation) is a model or a publisher's claim about a document, and
+    gets the same absence-claim gate `coerce_recipe_fields` already
+    applies upstream -- applying it again here is a no-op for a tag list
+    that already went through it, and the actual fix for one that didn't."""
+    if source == MANUAL_SOURCE:
+        return tags
+    kept, dropped = split_absence_claim_tags(tags)
+    if dropped:
+        log_service.info(
+            "recipe_tags",
+            f"write-boundary gate dropped {len(dropped)} absence-claim tag(s) for source={source!r}: "
+            f"{', '.join(sorted(dropped))}",
+        )
+    return kept
+
+
 def names_a_food(name: str) -> bool:
     """False for a row that carries no word at all -- `1.`, `2.`, `-`.
 

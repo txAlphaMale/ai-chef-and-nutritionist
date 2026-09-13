@@ -98,6 +98,32 @@ export default function MealPlanEntryRow({ entry, planId, recipeCatalog, allEntr
     }
   }
 
+  // 2026-09-13 finding: confirming was a dead end -- inventory deducted
+  // and a food-log row auto-written, with no way back except editing the
+  // database by hand. This restores exactly what confirm actually did
+  // (the real per-item delta, not the recipe's nominal quantity -- see
+  // MealPlanEntry.confirmed_deductions) and deletes the log row it wrote,
+  // so a misclick or a wrong-day confirm is a click, not a support call.
+  async function handleUnconfirm() {
+    if (!window.confirm("Undo this confirmation? This restores the inventory it deducted and removes its food-log entry.")) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api.post(`/meal-plans/${planId}/entries/${entry.id}/unconfirm`, {});
+      setDeductionNotes([]);
+      if (result?.unconfirm_notes?.length > 0) {
+        setError(result.unconfirm_notes.join(" "));
+      }
+      onChanged();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const statusLabel = entry.is_confirmed ? "made" : entry.is_skipped ? "skipped" : null;
 
   // Backlog B10.1 -- a recipe-less entry already confirms/skips without
@@ -132,7 +158,9 @@ export default function MealPlanEntryRow({ entry, planId, recipeCatalog, allEntr
         {entry.is_eating_out ? (
           <em className="hint">Eating out -- no recipe needed</em>
         ) : entry.recipe ? (
-          <Link to={`/recipes/${entry.recipe.id}`}>{entry.recipe.title}</Link>
+          <Link to={`/recipes/${entry.recipe.id}?servings=${entry.servings}&planId=${planId}&entryId=${entry.id}`}>
+            {entry.recipe.title}
+          </Link>
         ) : (
           <em className="hint">No recipe assigned</em>
         )}
@@ -207,6 +235,16 @@ export default function MealPlanEntryRow({ entry, planId, recipeCatalog, allEntr
             </button>
           </>
         )}
+        {entry.is_confirmed && (
+          <button
+            className="btn-link"
+            onClick={handleUnconfirm}
+            disabled={busy}
+            title="Restores the inventory this deducted and removes its food-log entry"
+          >
+            Undo
+          </button>
+        )}
       </div>
       {error && <p className="error-text">{error}</p>}
       {deductionNotes.length > 0 && (
@@ -230,7 +268,11 @@ export default function MealPlanEntryRow({ entry, planId, recipeCatalog, allEntr
       )}
       {conflict && (
         <div className="restriction-conflict-dialog">
-          <RestrictionWarnings matches={conflict.matches} crossContactMatches={conflict.cross_contact_matches} />
+          <RestrictionWarnings
+            matches={conflict.matches}
+            crossContactMatches={conflict.cross_contact_matches}
+            selfDeclaredFreeMatches={conflict.self_declared_free_matches}
+          />
           <div className="form-actions">
             <button className="btn btn-secondary btn-sm" onClick={() => handleConfirm(true)} disabled={busy}>
               Confirm anyway

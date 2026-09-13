@@ -219,6 +219,11 @@ class RecipeRead(RecipeBase):
     # observance level.
     restriction_warnings: list[RestrictionMatchRead] = Field(default_factory=list)
     cross_contact_warnings: list[RestrictionMatchRead] = Field(default_factory=list)
+    # 2026-09-13 -- an ingredient whose own name claims to be free of a
+    # restricted allergen (e.g. "gluten-free flour"), which is why it
+    # didn't produce a hard match above. Informational, same as
+    # cross_contact_warnings: the claim is not verified, only un-flagged.
+    self_declared_free_warnings: list[RestrictionMatchRead] = Field(default_factory=list)
     ingredients: list[RecipeIngredientRead]
     tags: list[str]
     # Worked out, never stored, never editable -- see DerivedTagRead.
@@ -316,6 +321,7 @@ class RecipeImportResponse(BaseModel):
     # user ever confirms the import (see routers/recipes.py's import_recipe).
     restriction_warnings: list[RestrictionMatchRead] = Field(default_factory=list)
     cross_contact_warnings: list[RestrictionMatchRead] = Field(default_factory=list)
+    self_declared_free_warnings: list[RestrictionMatchRead] = Field(default_factory=list)
 
 
 class RecipeFolderScanItem(BaseModel):

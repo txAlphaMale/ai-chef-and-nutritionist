@@ -290,6 +290,15 @@ export default function InventoryPage() {
     refresh();
   }
 
+  // 2026-09-13 finding: toggling "use this next" required opening the full
+  // edit form for one boolean -- more friction than the flag needs for a
+  // quick kitchen glance. Same PATCH endpoint as the edit form, just
+  // without opening it.
+  async function togglePriority(item) {
+    await api.patch(`/inventory/${item.id}`, { is_priority: !item.is_priority });
+    refresh();
+  }
+
   async function handleDelete(id) {
     if (!window.confirm("Remove this item from inventory?")) return;
     await api.del(`/inventory/${id}`);
@@ -1067,7 +1076,17 @@ export default function InventoryPage() {
                   </td>
                   <td data-label="Price">{item.unit_price != null ? `$${item.unit_price.toFixed(2)}` : "—"}</td>
                   <td data-label="Expires">{formatDate(item.expiration_date)}</td>
-                  <td data-label="Priority">{item.is_priority ? "★" : ""}</td>
+                  <td data-label="Priority">
+                    <button
+                      type="button"
+                      className="btn-link priority-toggle"
+                      onClick={() => togglePriority(item)}
+                      aria-pressed={item.is_priority}
+                      title={item.is_priority ? "Priority -- click to unmark" : "Mark as use this next"}
+                    >
+                      {item.is_priority ? "★" : "☆"}
+                    </button>
+                  </td>
                   <td className="reasons-cell" data-label="Why it matters">
                     {(urgencyByItemId[item.id]?.reasons || []).join("; ")}
                   </td>

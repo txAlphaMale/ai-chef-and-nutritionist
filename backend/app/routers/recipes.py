@@ -125,6 +125,7 @@ def _to_read(
         derived_tags=[DerivedTagRead(tag=t.tag, basis=t.basis) for t in derived_tags],
         restriction_warnings=[vars(m) for m in restriction_check.matches],
         cross_contact_warnings=[vars(m) for m in restriction_check.cross_contact_matches],
+        self_declared_free_warnings=[vars(m) for m in restriction_check.self_declared_free_matches],
         is_staple=recipe.is_staple,
         image_path=recipe.image_path,
         source_url=recipe.source_url,
@@ -401,6 +402,7 @@ async def import_recipe(
                 instruction_warnings=instruction_warnings,
                 restriction_warnings=[vars(m) for m in restriction_check.matches],
                 cross_contact_warnings=[vars(m) for m in restriction_check.cross_contact_matches],
+                self_declared_free_warnings=[vars(m) for m in restriction_check.self_declared_free_matches],
             ).model_dump()
         finally:
             db.close()
@@ -560,7 +562,8 @@ def confirm_folder_import(payload: RecipeFolderImportConfirmRequest, db: Session
         db.add(recipe)
         db.flush()
         _apply_ingredients(db, recipe, recipe_in.ingredients)
-        recipe.tags = recipe_service.resolve_tags(db, recipe_in.tags)
+        tags = recipe_service.filter_tags_for_source(recipe_in.tags, recipe.source)
+        recipe.tags = recipe_service.resolve_tags(db, tags)
         created.append(recipe)
     db.commit()
     for recipe in created:
@@ -620,7 +623,8 @@ def create_recipe(payload: RecipeCreate, db: Session = Depends(get_db)):
     db.add(recipe)
     db.flush()
     _apply_ingredients(db, recipe, payload.ingredients)
-    recipe.tags = recipe_service.resolve_tags(db, payload.tags)
+    tags = recipe_service.filter_tags_for_source(payload.tags, recipe.source)
+    recipe.tags = recipe_service.resolve_tags(db, tags)
     db.commit()
     db.refresh(recipe)
     return _to_read(recipe, db)
@@ -645,7 +649,11 @@ def update_recipe(recipe_id: int, payload: RecipeUpdate, db: Session = Depends(g
     if payload.ingredients is not None:
         _apply_ingredients(db, recipe, payload.ingredients)
     if payload.tags is not None:
-        recipe.tags = recipe_service.resolve_tags(db, payload.tags)
+        # RecipeUpdate carries no `source` of its own -- a recipe's source
+        # is set once at creation and never editable, so the persisted
+        # value on `recipe` (not the request) is the right thing to gate on.
+        tags = recipe_service.filter_tags_for_source(payload.tags, recipe.source)
+        recipe.tags = recipe_service.resolve_tags(db, tags)
     db.commit()
     db.refresh(recipe)
     return _to_read(recipe, db)

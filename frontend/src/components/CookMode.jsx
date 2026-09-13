@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { api } from "../api";
 import { useStepTimers } from "../hooks/useStepTimers";
 import CookTimersPanel, { readPreferredSounds } from "./CookTimersPanel";
 import { annotateTemperatures, parseStepDuration } from "../utils/cookingText";
@@ -11,7 +12,16 @@ import { annotateTemperatures, parseStepDuration } from "../utils/cookingText";
 // this app uses HashRouter with no server-side history fallback need,
 // and a route change would also make the browser back button exit cook
 // mode in a way that's easy to trigger by accident mid-recipe.
-export default function CookMode({ recipe, onExit }) {
+//
+// `planId`/`entryId` (2026-09-13, optional): set only when Cook Mode was
+// opened from a meal-plan entry (RecipeDetailPage reads them off the
+// URL, which MealPlanEntryRow/HomePage's recipe links now carry). Before
+// this, finishing all steps just said "don't forget to confirm this on
+// the Meal Plan page" -- so the actual "mark as made" action always
+// meant exiting, navigating to Meal Plan, and finding the right day's
+// slot again by hand. When both are present, the finished screen can
+// confirm directly against the real entry instead of only pointing at it.
+export default function CookMode({ recipe, planId, entryId, onExit }) {
   // {component, text} whatever the API sent: recipes saved before steps
   // had components are plain strings and the backend coerces on read
   // rather than migrating the column, so this has to tolerate both or an
@@ -30,6 +40,26 @@ export default function CookMode({ recipe, onExit }) {
   const [wakeLockSupported, setWakeLockSupported] = useState(true);
   const wakeLockRef = useRef(null);
   const { start: startTimer } = useStepTimers();
+  const [confirming, setConfirming] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const [confirmError, setConfirmError] = useState(null);
+
+  async function handleConfirmFromCookMode() {
+    setConfirming(true);
+    setConfirmError(null);
+    try {
+      await api.post(`/meal-plans/${planId}/entries/${entryId}/confirm`, {});
+      setConfirmed(true);
+    } catch (e) {
+      setConfirmError(
+        e.status === 409
+          ? "This recipe conflicts with a household restriction -- confirm it from the Meal Plan page to review and override."
+          : e.message
+      );
+    } finally {
+      setConfirming(false);
+    }
+  }
 
   // Resume-in-progress: a household member who accidentally navigates
   // away (or the tab reloads) mid-recipe shouldn't lose their place --
@@ -219,8 +249,27 @@ export default function CookMode({ recipe, onExit }) {
       {atEnd ? (
         <div className="cook-mode-step cook-mode-finished">
           <h2>All steps done!</h2>
-          <p>Enjoy -- don't forget to confirm this meal on the Meal Plan page so inventory stays accurate.</p>
-          <button type="button" className="btn btn-primary" onClick={finish}>
+          {planId && entryId ? (
+            confirmed ? (
+              <p>Marked as made -- inventory updated and this meal logged.</p>
+            ) : (
+              <>
+                <p>Mark this as made to deduct its ingredients from inventory and log it as eaten.</p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleConfirmFromCookMode}
+                  disabled={confirming}
+                >
+                  We made this
+                </button>
+                {confirmError && <p className="error-text">{confirmError}</p>}
+              </>
+            )
+          ) : (
+            <p>Enjoy -- don't forget to confirm this meal on the Meal Plan page so inventory stays accurate.</p>
+          )}
+          <button type="button" className="btn btn-secondary" onClick={finish}>
             Exit cook mode
           </button>
         </div>

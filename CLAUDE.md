@@ -107,15 +107,26 @@ run and where.
 ## Hardware (verify, do not assume)
 
 Dual NVIDIA GTX 1080 Ti (22GB VRAM combined, not 11GB — this has been
-gotten wrong before). Ollama auto-splits a model across both visible
-GPUs when it doesn't fit on one. Before recommending or changing any
-Ollama model:
+gotten wrong before; last confirmed live 2026-09-13 via `nvidia-smi`
+against the actual host GPUs, 11264 MiB each). Ollama auto-splits a model
+across both visible GPUs when it doesn't fit on one. Before recommending
+or changing any Ollama model:
 
 1. Confirm the real combined VRAM budget (dual-GPU total).
-2. Get or run a current `docker exec -it ollama ollama list` — do not
-   assume what's pulled. The default chat model has been
-   `qwen3.6:27b` (set in `settings_service.py`), but treat that as
-   historical, not current-state fact — check the live setting.
+2. Get or run a current `docker exec ollama ollama list` (or
+   `curl http://localhost:11434/api/tags`) — do not assume what's
+   pulled. Confirmed live 2026-09-13: `qwen3:14b`, `qwen2.5vl:7b`,
+   `qwen3.6:27b`, `gemma4:26b`, `gpt-oss:20b`, `qwen3.5:9b`,
+   `qwen3-coder:30b`, `granite4.1:8b`, plus an abliterated 27b variant,
+   `bge-m3` (embedding).
+3. Check the live DB setting, not `settings_service.py`'s default.
+   Confirmed live 2026-09-13 (`app_settings` table in the running
+   container): `ollama_chat_model=qwen3.5:9b`, `ollama_vision_model=
+   qwen2.5vl:7b`, `ollama_embed_model=bge-m3`, `ollama_num_ctx=8192`,
+   `ollama_timeout_seconds=1200`. The 9B has been the deployed default
+   since at least the 2026-08-03 audit despite the 27B also being
+   pulled — do not assume a prompt rewrite tested against the 27B
+   reflects what's actually running.
 
 ## Secrets and settings
 
@@ -133,7 +144,18 @@ sibling project ("Fiduciary"):
   prefix; `vN:` marks ciphertext from a rotated key; old ciphertext
   keeps decrypting under its original key forever.
 - `decrypt_or_legacy()`: best-effort decrypt, falls back to the raw
-  value if it's not a valid Fernet token — never raises.
+  value if it's not a valid Fernet token — never raises. **Known gap
+  (2026-09-13 review, not yet fixed):** it cannot distinguish "never
+  encrypted" from "encrypted under a `vN:` key that is no longer in the
+  keyring." If `secrets.key`/the keyring ever gets out of sync with the
+  DB (restored from a backup taken at a different time, say), a rotated
+  secret decrypts to nothing, throws `InvalidToken`, is swallowed, and
+  the literal ciphertext string (e.g. `"v2:gAAAAA...="`) is returned and
+  used as the value everywhere — silently, with no log or flag. Fix
+  would be to have `key_status()` or a startup check scan stored secret
+  values for a `vN:` prefix whose `N` isn't in the live keyring and
+  surface that loudly, rather than relying on `decrypt_or_legacy` alone
+  to notice.
 - Values used as SQL equality/lookup keys must NOT be encrypted (Fernet
   ciphertext is non-deterministic per encryption and breaks lookups).
 - Any new secret-bearing setting goes through
@@ -236,6 +258,24 @@ sibling project ("Fiduciary"):
 - **`GET /api/recipes` has no pagination** and was measured at 603 KB
   for 129 recipes with a full-fat serializer — flagged as the thing most
   likely to become a real problem as the recipe count grows further.
+- **A session's own passing `pytest` run says nothing about CI, and a
+  green CI run says nothing about what's actually deployed.** Found
+  2026-09-13: `main` had been red on GitHub Actions for 24 days across 4
+  pushes (`gh run list`) — `python -m ruff check .` (the exact command CI
+  runs) failed on 6 lint errors introduced by the food-log commits, and
+  nobody had run it locally before pushing, or checked the Actions tab
+  after. The backend test suite itself never even ran in that window
+  (ruff is the first step; a failing step short-circuits the job).
+  Separately, the *running* `chef` container's image was built
+  2026-08-20 — three commits behind `origin/main` HEAD, including the
+  diet-quality-score fix — so the deployed app was serving the
+  already-fixed-in-source inflated scores. **After any push, check `gh
+  run list` (or the Actions tab), and after any deploy-relevant fix,
+  confirm the running container was actually rebuilt** (compare
+  `docker inspect <container> --format='{{.Created}}'` against
+  `git log -1 --format=%cI`, or diff a source file's hash between the
+  container and the checkout) rather than assuming a merge or a passing
+  local test means it shipped.
 
 ## Verifying inherited or reported work
 
@@ -253,23 +293,154 @@ cleanly to a fresh clone of `origin/main` has not been verified against
 a dirty working tree — run `git apply --check` against the tree it will
 actually land on.
 
-## Known backlog snapshot (as of 2026-08-16 capstone review — check
+## Known backlog snapshot (as of 2026-09-13 fresh review — check
 ## PROJECT-PLAN.md for current state, this will drift)
 
-Highest-value open items at last review:
+The two items this section used to flag as "possibly resolved, verify"
+are now confirmed **done**, from the actual code and a full local
+`pytest` run, not from the commit messages alone:
 
-- No pagination on `GET /api/recipes` (see above) — a growing problem as
-  more recipes are imported.
-- No consumption log: the app records what was *planned*, never what
-  was *eaten*, which limits the nutrient roll-up and diet-quality score
-  to describing a plan rather than a person. (Status: a consumption-log
-  and diet-quality-score pass has since landed per recent commit
-  history — verify current state rather than assuming this is still
-  open.)
-- `HealthMetricEntry` lacked ApoB, Lp(a), HbA1c, waist circumference,
-  and the bundled nutrition knowledge corpus predated the 2026 ACC/AHA
-  dyslipidemia guideline (2026-03-13). (Status: recent commit history
-  shows this has also been worked — verify rather than assume.)
+- **Consumption log (B17): done.** `food_log_entries` (migration
+  `b7e2f5a83c14`) exists and is populated; confirming a planned meal
+  auto-writes a row; `/nutrition-summary` and `/diet-quality-score` read
+  logged intake per-day with a per-day plan fallback and a `source`
+  label. A real bug was found and fixed in the same pass: the
+  diet-quality scorer had been dividing whole-recipe ingredient grams
+  (unscaled) by per-serving nutrition, inflating every food-group density
+  by that recipe's serving count — existing scores were too generous.
+  See PROJECT-PLAN.md's "B17.2 as built" entry (2026-08-20).
+- **Health metrics (B18): done, cited not bundled.**
+  `HealthMetricEntry` has `apob_mg_dl`, `lpa_value`+`lpa_unit`,
+  `hba1c_percent`, `waist_cm`. The 2026 ACC/AHA dyslipidemia guideline is
+  **cited** in the `biomarkers` WIKI entry (full citation + DOI), not
+  bundled as a knowledge file — it's a copyrighted clinical-treatment
+  document and this is a public MIT repo, so bundling it would be
+  redistribution the license doesn't excuse. `mediterranean_eating_
+  pattern.md` was bundled instead (public-domain DGA source) to close
+  the actual gap in dietary-pattern coverage.
+
+Findings from the 2026-09-13 pass, and their status after a same-day
+follow-up implementation pass (see the two 2026-09-13 capstone entries
+in PROJECT-PLAN.md for full detail/evidence on each):
+
+**Fixed same-day:**
+
+- **CI had been red for 24 days / 4 pushes** on 6 ruff errors in the
+  food-log commits; nobody had run `ruff check .` locally or checked
+  Actions after pushing. Mechanical fixes; `ruff check .` and the full
+  test suite (now 1328 tests) both pass.
+- **A hallucinated ingredient *name* could defeat the one deterministic
+  celiac-safety check.** `allergen_service._is_negated` fully suppressed
+  a hard allergen match whenever an ingredient's own name contained an
+  "X-free" phrase (e.g. "gluten-free flour"), with no way to tell a real
+  GF-labeled product from a model's invented or mislabeled one. Fixed by
+  adding `find_self_declared_free_matches` — the same ingredients now
+  surface as a separate, non-blocking "self-declared free — not
+  verified" category (`RestrictionCheckResult.self_declared_free_
+  matches`) instead of being silently cleared, everywhere the existing
+  allergen/cross-contact warnings already render.
+- **The absence-claim tag gate ran only in the AI-response parser, not
+  at the database write boundary** — `POST /api/recipes`, `PATCH
+  /api/recipes/{id}`, and the folder-import-confirm endpoint would
+  accept a `gluten_free`-type tag from any caller that didn't happen to
+  route through `coerce_recipe_fields` first. Fixed with `recipe_
+  service.filter_tags_for_source`, applied at all three write sites,
+  keyed on the recipe's own declared `source` — a `manual` recipe's tags
+  pass through untouched (a household is entitled to that claim about
+  food it cooked), anything else gets the same absence-claim filter
+  regardless of which caller reached the endpoint.
+- **Confirming a meal plan entry was a true dead end** — it deducts
+  inventory and (B17.1) auto-writes a food-log row immediately, with no
+  in-app way back except manual data repair; a misclick or confirming
+  the wrong day's slot permanently committed both. Fixed with a new
+  `POST /{plan_id}/entries/{entry_id}/unconfirm`, backed by a new
+  `MealPlanEntry.confirmed_deductions` column recording the *actual*
+  per-item delta confirm applied (not the nominal recipe quantity, which
+  would over-restore an item that didn't have enough on hand) — reverses
+  the inventory, deletes the auto-created log row, and clears
+  `is_confirmed`. Wired into both `MealPlanEntryRow` and the Home
+  dashboard's "Tonight" card as an "Undo" action.
+- **`portfolio_ldl` — the one dietary-pattern preset that actually
+  encodes "lower LDL" as structured generation guidance — was never
+  turned on for this household**, confirmed live against the running
+  container's DB (`dietary_pattern: null`). Enabled via the app's own
+  `PATCH /household/preferences` API.
+- **Nothing in meal-plan generation discouraged repeating the same
+  staples week after week.** Added `get_recently_used_recipe_ids`
+  (reads the food log, not the plan — a skipped/unconfirmed meal never
+  happened and shouldn't count) and a per-row "eaten Nd ago" annotation
+  plus a fixed prompt instruction asking for variety, without changing
+  the catalog head's own ordering (a staple is still always shown).
+- **"Quick preparations preferred" — this household's own stated top
+  constraint — had no structured field anywhere**, and the recipe-
+  catalog row sent to generation didn't even include prep/cook time.
+  Added `HouseholdPreferences.max_prep_time_minutes` (a real constraint
+  in the prompt when set) and prep/cook time on every catalog row
+  (unconditional, whether or not the household sets a limit).
+- **Cook Mode wasn't wired to the meal-plan entry it was launched
+  from** — servings could silently drift from what a slot was actually
+  bumped to (e.g. for guests), and finishing all steps had no way to
+  confirm the meal short of exiting and finding the slot again on the
+  Meal Plan page. `RecipeDetailPage` now reads `?servings=`/`?planId=`/
+  `?entryId=` off the URL (set by `MealPlanEntryRow`/`HomePage`'s recipe
+  links); Cook Mode's finished screen can confirm that exact entry
+  directly when those are present.
+- **Leftovers were accounted for correctly once linked, but generation
+  never proposed the link** — linking was manual-only, after a plan
+  already existed. Generation can now propose one via `leftover_of_
+  day_of_week`/`leftover_of_meal_type` (day/meal_type, since neither
+  entry has a real id yet mid-generation); `create_meal_plan` resolves
+  it to a real `leftover_of_entry_id` once every entry in the batch is
+  inserted, dropping — never trusting — a reference to a slot that
+  doesn't exist, has no recipe, or isn't chronologically earlier.
+  Surfaced in the plan-review step so the household sees the proposal
+  before confirming.
+- **The Home dashboard's "Tonight" card was read-only** — no affordance
+  to act on what it showed. Added "We made this"/"Undo" directly on each
+  entry, calling the same confirm/unconfirm endpoints as the Meal Plan
+  page.
+- **The Inventory priority star required the full edit form to toggle**
+  one boolean. Now a direct inline toggle via the same `PATCH`.
+
+**Deliberately not attempted this pass:** wiring the diet-quality score
+(or any LDL-specific compliance check) back into generation as a real
+feedback loop. The score is HEI-2020-based — a generic healthy-eating
+index with no soluble-fiber/saturated-fat-specific component — and nothing
+verifies a generated plan actually honored the Portfolio-diet guidance
+it was prompted with, the way `allergen_service` deterministically
+checks every generated plan against restricted allergens. Building a
+comparable LDL-specific verifier requires citing real clinical
+thresholds (soluble fiber grams/day, saturated-fat percent of calories,
+etc.) the way the bundled knowledge corpus already does for everything
+else — inventing one in a rush would be exactly the kind of unverified
+claim this project's own house rules refuse to ship. Worth doing
+properly, not worth forcing into one session.
+
+**Still open, not attempted:**
+
+- **Bloodwork/wearable AI extraction bypasses JSON-schema-constrained
+  decoding entirely** (`health_service.py`'s `run_bloodwork_extraction`/
+  `run_wearable_extraction`, `routers/health.py`'s photo path) — no
+  schema exists for either shape in `app/schemas/ai_extraction.py`. The
+  2026-08-03 audit's claim that all 13 extraction call sites were moved
+  onto `format=<schema>` is wrong for this checkout: these 3 rely on
+  `ai_json_extraction.py`'s bracket-scanning fallback as their *primary*
+  parser, on the highest-consequence data the app extracts (bloodwork).
+- `RecipeIngredient.resolved_at` is set by the resolution pipeline but
+  missing from both `RecipeIngredientRead`/`Base` and the `_to_read`/
+  `_to_list_read` dict — the same "silently dropped field" pattern this
+  file already warns about, just not user-visible data this time.
+- No pagination on `GET /api/recipes` (see the gotcha above) — still
+  open, still the thing most likely to bite as the catalog grows.
+- **The deployed container is stale**, built 2026-08-20 — now many
+  commits behind `origin/main`, including everything in this section.
+  **Needs `docker compose up -d --build`** — not done as part of this
+  session since it takes the live app down briefly; that decision
+  belongs to whoever is running it.
+- Two new migrations this session (`a4e1c8f27d93` then `b8f2d4c916a5`,
+  chained after `b7e2f5a83c14`) are **not yet committed or pushed** —
+  same as the ruff fix above, that's a deliberate stopping point for the
+  author to review before it ships.
 
 ## Household context this app is designed around
 

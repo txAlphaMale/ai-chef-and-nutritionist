@@ -106,6 +106,25 @@ class MealPlanEntry(Base, TimestampMixin):
     # reference this app doesn't otherwise model.
     google_event_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
+    # 2026-09-13 finding: confirming a meal deducts inventory and (B17.1)
+    # writes a food-log row immediately, with no way back except manual
+    # data repair -- a misclick in a dense per-day grid permanently
+    # commits both. This is the record that makes an unconfirm possible:
+    # one entry per inventory row this confirm actually changed,
+    # `{"inventory_item_id": int, "delta": float}` -- `delta` is the
+    # ACTUAL amount subtracted from that row (which can be less than the
+    # recipe asked for, for an item that didn't have enough on hand,
+    # since deduct_item floors at 0), not the nominal recipe quantity, so
+    # unconfirm adds back exactly what was taken rather than over- or
+    # under-restoring. Named distinctly from schemas.meal_plan.
+    # MealPlanEntryRead.inventory_deductions (an unrelated, response-only
+    # field reporting ingredients confirm could NOT deduct) so the two
+    # are never confused. Empty for a confirm that deducted nothing (no
+    # recipe, a leftover entry, or every ingredient came back
+    # unresolved/unit-mismatched) -- routers/meal_plan.py's
+    # unconfirm_meal_plan_entry.
+    confirmed_deductions: Mapped[list] = mapped_column(JSON, default=list)
+
     meal_plan: Mapped[MealPlan] = relationship(back_populates="entries")
     recipe: Mapped[Recipe | None] = relationship()
     leftover_entries: Mapped[list[MealPlanEntry]] = relationship(
