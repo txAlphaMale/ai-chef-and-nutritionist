@@ -157,3 +157,31 @@ def test_line_contains_checks_label_and_value_together():
     assert lab.line_contains(text, "HDL Cholesterol", "52")
     assert not lab.line_contains(text, "HDL Cholesterol", "141"), "the number exists, but on another test's line"
     assert not lab.line_contains(text, "LDL", "999")
+
+
+def test_emr_print_with_status_column_and_several_dates():
+    """A clinic EMR print-out: each row leads with a one-letter status ("F"),
+    the unit sits in parentheses after the range, LDL is not calculated, and
+    there are order / received / collection / report dates plus a DOB."""
+    text = (FIX / "quest_emr_custom.txt").read_text()
+    results = lab.parse_lab_lines(text)
+    by_key = {r.key: r.value for r in results}
+    assert by_key == {"total_cholesterol_mg_dl": 245, "hdl_mg_dl": 36, "triglycerides_mg_dl": 410}
+    d, warns = lab.find_report_date(text)
+    assert d.isoformat() == "2026-05-01", "collection date, not order (04/28), received/report (05/02) or DOB"
+    assert warns == []
+    notes = lab.report_notes(text)
+    assert any("LDL was not calculated" in n for n in notes)
+    assert any("NOT fasting" in n for n in notes)
+
+
+def test_specimen_received_is_not_labelled_a_collection_date():
+    """With no collection date, the earliest receipt/report-side date is the
+    closest stand-in for the draw -- but it must be SAID to be a stand-in."""
+    d, warns = lab.find_report_date("Specimen Received: 05/01/2026\nReport: 05/03/2026")
+    assert d.isoformat() == "2026-05-01" and any("No collection date found" in w for w in warns)
+
+
+def test_dob_is_never_used_as_the_report_date():
+    d, _ = lab.find_report_date("DOB: 01/02/1970\n")
+    assert d is None

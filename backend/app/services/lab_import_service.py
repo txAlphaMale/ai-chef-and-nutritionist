@@ -150,6 +150,7 @@ def import_text(db: Session, text: str, *, allow_ai: bool = True) -> dict:
     results = lab.parse_lab_lines(text)
     found = sum(1 for r in results if r.value is not None or r.systolic is not None)
     doc_date, doc_warnings = lab.find_report_date(text)
+    doc_warnings = [*doc_warnings, *lab.report_notes(text)]
     raw_output: str | None = None
     method = "text"
     if allow_ai and found < DETERMINISTIC_ENOUGH:

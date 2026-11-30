@@ -44,7 +44,7 @@ def main() -> int:
         return 1
     results = lab.parse_lab_lines(text)
     d, dwarn = lab.find_report_date(text)
-    entry = lab.build_entry(results, d.isoformat() if d else None, dwarn)
+    entry = lab.build_entry(results, d.isoformat() if d else None, [*dwarn, *lab.report_notes(text)])
     print(f"Date: {entry['entry_date']}")
     print(f"Recognised {len(results)} result row(s); the app skips the AI when it finds 3 or more.\n")
     for r in results:

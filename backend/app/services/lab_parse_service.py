@@ -448,6 +448,16 @@ def parse_lab_lines(text: str) -> list[LabResult]:
         if not line:
             continue
 
+        # Some EMR print-outs lead each row with a one-letter result status
+        # ("F CHOLESTEROL, TOTAL 245 H ..." -- F = final). Drop it, but only
+        # when what remains really is an analyte row.
+        sm = re.match(r"^[A-Z]\s+(?=[A-Za-z])", line)
+        if sm:
+            rest_line = line[sm.end():]
+            lm0 = _LABEL_VALUE_RE.match(rest_line)
+            if (lm0 and match_label(lm0.group("label").strip(" :-"))) or match_label(rest_line.strip(" :")):
+                line = rest_line
+
         fields = _split_delimited(line)
         if fields and len(fields) >= 3 and not match_label(fields[0]) and match_label(f"{fields[0]}, {fields[1]}"):
             fields = [f"{fields[0]}, {fields[1]}", *fields[2:]]  # unquoted "Cholesterol, Total"
@@ -515,10 +525,14 @@ _DATE_PATTERNS = [
     (re.compile(rf"(?i)\b(\d{{1,2}})[\s-]({_MONTHS})[a-z]*\.?[\s,-]+(\d{{4}})\b"), "d_mon_y"),
 ]
 _MONTH_NUM = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+# "Specimen Received" is when the LAB got the tube, not when it was drawn, so
+# "specimen" alone only counts when the same words do not say "received".
 _COLLECTED_RE = re.compile(
-    r"(?i)(collect|specimen|drawn|draw date|date of service|service date|sample date|obtained|date taken)"
+    r"(?i)(collect|drawn|draw date|date of service|service date|sample date|obtained|date taken|specimen(?!\s+rec))"
 )
 _REPORTED_RE = re.compile(r"(?i)(report|result|final|received|printed|released|signed|approved)")
+# Dates that are never the draw date, whatever else is on the line.
+_NEVER_RE = re.compile(r"(?i)(dob|birth|born|\border\b)")
 
 
 def _to_date(kind: str, g: tuple[str, ...]) -> date | None:
@@ -581,7 +595,9 @@ def find_report_date(text: str) -> tuple[date | None, list[str]]:
         if not segs and _COLLECTED_RE.search(ln) and idx + 1 < len(lines):
             segs = [(d, ln) for d, _ in _dated_segments(lines[idx + 1])]
         for d, before in segs:
-            if _COLLECTED_RE.search(before):
+            if _NEVER_RE.search(before):
+                continue
+            if _COLLECTED_RE.search(before) and not re.search(r"(?i)received", before):
                 collected.append(d)
             elif _REPORTED_RE.search(before):
                 reported.append(d)
@@ -624,6 +640,29 @@ def parse_date_string(value) -> str | None:
         except ValueError:
             pass
     return None
+
+
+# --- notes a report states about itself --------------------------------------
+
+_LDL_NOT_CALC_RE = re.compile(r"(?is)\bLDL[^.]{0,60}\bnot\s+(?:calculated|reported|performed)")
+_NOT_FASTED_RE = re.compile(r"(?i)(fasting\s*:\s*no\b|not\s+fasted|non[- ]?fasting)")
+
+
+def report_notes(text: str) -> list[str]:
+    """Statements a report makes that change how its numbers should be read.
+    Shown as preview warnings; never turned into numbers."""
+    notes = []
+    if _LDL_NOT_CALC_RE.search(text or ""):
+        notes.append(
+            "The report says LDL was not calculated (usually because triglycerides were too high for the "
+            "formula), so there is no LDL value to import. A direct LDL test would be needed."
+        )
+    if _NOT_FASTED_RE.search(text or ""):
+        notes.append(
+            "The report says the sample was NOT fasting. Triglycerides (and any calculated LDL) can read "
+            "higher than a fasting result; keep that in mind when comparing with earlier draws."
+        )
+    return notes
 
 
 # --- assembling an entry -----------------------------------------------------
