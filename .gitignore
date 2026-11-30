@@ -45,3 +45,6 @@ Thumbs.db
 # just a list of recipes, and it does not belong in it.
 Recipe_Exports*.html
 *bookmarks*.html
+
+# Real patient documents for local parser checks -- never commit
+local_samples/
