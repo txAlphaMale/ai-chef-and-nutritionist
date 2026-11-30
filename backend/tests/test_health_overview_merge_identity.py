@@ -213,3 +213,15 @@ def test_nothing_flagged_means_no_out_of_range_text(db_session):
     db_session.add(HealthMetricEntry(household_member_id=m.id, entry_date=date(2026, 5, 1), hdl_mg_dl=55.0))
     db_session.commit()
     assert "outside typical" not in health_service.build_health_context_summary(db_session)
+
+
+def test_manual_entry_accepts_the_extra_metrics_and_fasting_flag(db_session):
+    """The Log & trends form sends the extra labs through the ordinary create endpoint."""
+    m = _member(db_session)
+    payload = HealthMetricEntryCreate(
+        household_member_id=m.id, entry_date=date(2026, 6, 2), uric_acid_mg_dl=7.4, ferritin_ng_ml=88.0, fasting=1
+    )
+    created = health_router.create_metric(payload, db_session)
+    assert (created.uric_acid_mg_dl, created.ferritin_ng_ml, created.fasting) == (7.4, 88.0, 1)
+    row = {r["key"]: r for r in health_service.build_overview(db_session)["rows"]}["uric_acid_mg_dl"]
+    assert row["cells"][str(m.id)]["status"] == "high"

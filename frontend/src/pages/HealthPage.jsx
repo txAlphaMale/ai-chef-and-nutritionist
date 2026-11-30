@@ -54,6 +54,9 @@ const emptyMetricForm = {
   lpa_unit: "",
   hba1c_percent: "",
   waist_cm: "",
+  // The extra lab results (uric acid, ALT, ferritin...) -- see utils/healthFields.js.
+  extras: {},
+  fasting: "",
   notes: "",
 };
 
@@ -348,6 +351,13 @@ export default function HealthPage({ initialTab = null } = {}) {
         lpa_unit: metricForm.lpa_value === "" ? null : metricForm.lpa_unit || null,
         hba1c_percent: metricForm.hba1c_percent === "" ? null : Number(metricForm.hba1c_percent),
         waist_cm: metricForm.waist_cm === "" ? null : Number(metricForm.waist_cm),
+        ...Object.fromEntries(
+          EXTRA_LAB_FIELDS.map((f) => {
+            const v = metricForm.extras?.[f.key];
+            return [f.key, v === "" || v == null ? null : Number(v)];
+          })
+        ),
+        fasting: metricForm.fasting === "" ? null : Number(metricForm.fasting),
         notes: metricForm.notes || null,
       });
       setMetricForm(emptyMetricForm);
@@ -1148,6 +1158,39 @@ export default function HealthPage({ initialTab = null } = {}) {
                 />
               </label>
             </div>
+            <details className="more-results">
+              <summary>More results (optional): uric acid, liver, kidney, vitamins, thyroid...</summary>
+              <p className="hint">
+                Units are fixed per field. Anything outside its typical adult range is passed to the meal planner;
+                leave a field blank if you do not have that result.
+              </p>
+              <div className="bloodwork-grid">
+                {EXTRA_LAB_FIELDS.map((f) => (
+                  <label className="bloodwork-field" key={f.key}>
+                    {f.label} ({f.unit})
+                    <input
+                      type="number"
+                      step="any"
+                      value={metricForm.extras?.[f.key] ?? ""}
+                      onChange={(e) =>
+                        setMetricForm((m) => ({ ...m, extras: { ...(m.extras || {}), [f.key]: e.target.value } }))
+                      }
+                    />
+                  </label>
+                ))}
+                <label className="bloodwork-field">
+                  Sample
+                  <select
+                    value={metricForm.fasting}
+                    onChange={(e) => setMetricForm((m) => ({ ...m, fasting: e.target.value }))}
+                  >
+                    <option value="">unknown</option>
+                    <option value="1">fasting</option>
+                    <option value="0">not fasting</option>
+                  </select>
+                </label>
+              </div>
+            </details>
             <div className="form-actions">
               <button className="btn btn-primary" type="submit" disabled={metricBusy}>
                 {metricBusy ? "Saving..." : "Log entry"}

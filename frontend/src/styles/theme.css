@@ -3599,3 +3599,12 @@ tr.urgency-low td {
 .net-carb-over {
   color: var(--color-danger);
 }
+
+.more-results {
+  margin: var(--spacing-3) 0;
+}
+
+.more-results summary {
+  cursor: pointer;
+  font-weight: 600;
+}

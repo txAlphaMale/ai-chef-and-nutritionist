@@ -1226,7 +1226,8 @@ export const WIKI_ENTRIES = [
           "**More than lipids.** Chef also imports non-HDL, fasting insulin, uric acid, ALT, AST, hs-CRP, " +
           "creatinine, eGFR, ferritin, vitamin D, B12, folate, TSH, tTG-IgA, sodium and potassium, plus whether " +
           "the sample was fasting. Nothing is required to be abnormal: every result is stored, and the meal " +
-          "planner is told about any that fall **outside the typical lab range**.",
+          "planner is told about any that fall **outside the typical lab range**. They can also be typed by hand: " +
+          "Health > Log & trends > **More results**.",
       },
       {
         type: "p",
