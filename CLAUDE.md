@@ -472,6 +472,33 @@ Free-text "ask a 9B model for JSON and do the unit math" was replaced:
 - The preview UI shows method, per-field provenance and warnings (`HealthPage.jsx`), and now carries
   ApoB / Lp(a)+unit / HbA1c / waist through confirm (they were previously dropped on the way in).
 
+## Health data: encryption, extra labs, identity, dedup, overview (2026-11-30)
+
+- **Encrypted at rest:** every result column of `HealthMetricEntry` (and `notes`) uses
+  `models/encrypted_types.py` (Fernet via `secrets_crypto`, stored as TEXT). Not filterable/sortable
+  in SQL by design; `entry_date`, member id, `lpa_unit`, `source` stay plaintext. Migration
+  `c3a9e7b5d1f2` rewrites the table and encrypts existing rows (tested on an old-schema DB in
+  `test_health_encryption_migration.py`). **Back up before the first deploy of it.** Reads tolerate
+  pre-encryption values; an undecryptable value raises (a mismatched `secrets.key` should be loud).
+  Limit: the key sits on the same volume (and in backups), so this guards a stray `.db` copy only.
+- **Metric registry:** `services/health_metrics.py` is the one list (label, unit, group, typical
+  range, short diet hint). Adding a metric = registry entry + model column + Create/Update/Read/
+  Preview schemas + `lab_parse_service.ANALYTES` + a row in `frontend/src/utils/healthFields.js`.
+  Ranges are commonly printed adult intervals (sex-specific where it matters); tTG-IgA is never flagged.
+- **Planner:** `health_service.out_of_range_summary` adds "outside typical lab range: ..." (flagged
+  metrics only) to each member's health line.
+- **Identity check:** `lab_parse_service.find_patient` + `lab_import_service.match_patient`; statuses
+  match / possible / mismatch / conflict / ambiguous / unknown. Name and DOB are shown, never stored.
+  The Health page pre-selects the matched member, blanks the choice on mismatch, and confirms before
+  saving under a non-matching member.
+- **Dedup:** import preview confirms through `POST /api/health/metrics/import-row`
+  (`health_service.merge_import_row`): created / merged (blanks only) / duplicate / 409 conflict
+  (nothing written). Manual `POST /metrics` is unchanged.
+- **Overview:** `GET /api/health/overview` -> `ResultsOverview.jsx` (metric rows x member columns,
+  latest value + its own entry date, N/A for gaps).
+- Not built: manual-entry inputs for the new metrics (import and API only), per-person access
+  control, whole-database encryption (SQLCipher) -- column-level was chosen as portable and testable.
+
 ## Guided tour and WIKI
 
 `components/GuidedTour.jsx` + `tourSteps.js` (data-driven; `data-tour` attributes on the nav links;

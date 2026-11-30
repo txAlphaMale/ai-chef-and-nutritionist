@@ -32,7 +32,8 @@ def test_quest_layout_values_flags_and_ratios_excluded():
     assert (e["total_cholesterol_mg_dl"], e["hdl_mg_dl"], e["triglycerides_mg_dl"], e["ldl_mg_dl"]) == (218, 52, 141, 142)
     assert e["blood_glucose_mg_dl"] == 92 and e["hba1c_percent"] == 5.6
     labels = {r.label for r in results}
-    assert not any("RATIO" in label or "NON HDL" in label for label in labels), "ratios and non-HDL are not LDL/total"
+    assert not any("RATIO" in label for label in labels), "ratios are not LDL/total"
+    assert e["non_hdl_mg_dl"] == 166, "non-HDL is its own metric, not LDL or total"
     assert e["warnings"] == []
 
 
@@ -82,7 +83,7 @@ def test_direct_ldl_wins_over_calculated_and_the_disagreement_is_shown():
 
 @pytest.mark.parametrize(
     "label",
-    ["Cholesterol/HDL Ratio", "Non-HDL Cholesterol", "VLDL Cholesterol", "LDL/HDL Ratio", "HDL Large", "Cholesterol, LDL Particle Number"],
+    ["Cholesterol/HDL Ratio", "VLDL Cholesterol", "LDL/HDL Ratio", "HDL Large", "Cholesterol, LDL Particle Number"],
 )
 def test_look_alike_labels_never_match(label):
     assert lab.match_label(label) is None
@@ -166,7 +167,7 @@ def test_emr_print_with_status_column_and_several_dates():
     text = (FIX / "quest_emr_custom.txt").read_text()
     results = lab.parse_lab_lines(text)
     by_key = {r.key: r.value for r in results}
-    assert by_key == {"total_cholesterol_mg_dl": 245, "hdl_mg_dl": 36, "triglycerides_mg_dl": 410}
+    assert by_key == {"total_cholesterol_mg_dl": 245, "hdl_mg_dl": 36, "triglycerides_mg_dl": 410, "non_hdl_mg_dl": 209}
     d, warns = lab.find_report_date(text)
     assert d.isoformat() == "2026-05-01", "collection date, not order (04/28), received/report (05/02) or DOB"
     assert warns == []
@@ -185,3 +186,59 @@ def test_specimen_received_is_not_labelled_a_collection_date():
 def test_dob_is_never_used_as_the_report_date():
     d, _ = lab.find_report_date("DOB: 01/02/1970\n")
     assert d is None
+
+
+def test_extra_metrics_parse_with_unit_conversion():
+    text = (
+        "Uric Acid 7.4 H mg/dL 3.4-7.0\n"
+        "ALT (SGPT) 62 H U/L 7-55\n"
+        "AST (SGOT) 31 U/L\n"
+        "hs-CRP 4.1 mg/L\n"
+        "Creatinine 88 umol/L\n"
+        "eGFR Non-Afr. American 72 mL/min/1.73m2\n"
+        "Ferritin 210 ng/mL\n"
+        "Vitamin D, 25-OH, Total 55 nmol/L\n"
+        "Vitamin B12 480 pg/mL\n"
+        "Folate 9.1 ng/mL\n"
+        "TSH 2.2 mIU/L\n"
+        "Insulin 14 uIU/mL\n"
+        "tTG IgA 1.1 U/mL\n"
+        "Sodium 139 mmol/L\n"
+        "Potassium 4.2 mmol/L\n"
+    )
+    e = lab.build_entry(lab.parse_lab_lines(text), "2026-01-01")
+    assert e["uric_acid_mg_dl"] == 7.4 and e["alt_u_l"] == 62 and e["ast_u_l"] == 31 and e["hscrp_mg_l"] == 4.1
+    assert e["creatinine_mg_dl"] == pytest.approx(1.0, abs=0.01), "88 umol/L x 0.011312"
+    assert e["egfr_ml_min"] == 72 and e["ferritin_ng_ml"] == 210
+    assert e["vitamin_d_ng_ml"] == pytest.approx(22.0, abs=0.1), "55 nmol/L x 0.4006"
+    assert e["b12_pg_ml"] == 480 and e["folate_ng_ml"] == 9.1 and e["tsh_miu_l"] == 2.2
+    assert e["fasting_insulin_uiu_ml"] == 14 and e["ttg_iga_u_ml"] == 1.1
+    assert e["sodium_mmol_l"] == 139 and e["potassium_mmol_l"] == 4.2
+
+
+def test_find_patient_from_a_page_header():
+    text = (FIX / "quest_emr_custom.txt").read_text()
+    name, dob = lab.find_patient(text)
+    assert name == "DOE, Jane" and dob.isoformat() == "1970-01-02"
+
+
+def test_find_patient_from_a_patient_label():
+    name, dob = lab.find_patient("Patient Name: Smith, Alex\nDate of Birth: 3/4/1985\n")
+    assert name == "Smith, Alex" and dob.isoformat() == "1985-03-04"
+
+
+def test_no_patient_printed_is_unknown():
+    assert lab.find_patient("LDL 130 mg/dL") == (None, None)
+
+
+def test_name_matching_is_word_based_and_order_free():
+    assert lab.name_matches("Jason", "BENTLEY, Jason M")
+    assert lab.name_matches("Jason Bentley", "BENTLEY, Jason")
+    assert not lab.name_matches("Jason Bentley", "BENTLEY, Alicia")
+    assert not lab.name_matches("", "BENTLEY, Alicia")
+
+
+def test_fasting_detection_prefers_not_fasting():
+    assert lab.report_fasting("FASTING: NO\nFASTING:NO") == 0
+    assert lab.report_fasting("Fasting: Yes") == 1
+    assert lab.report_fasting("nothing here") is None

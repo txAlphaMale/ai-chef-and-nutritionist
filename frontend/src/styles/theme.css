@@ -3476,3 +3476,41 @@ tr.urgency-low td {
     display: none !important;
   }
 }
+
+.results-overview td,
+.results-overview th {
+  vertical-align: top;
+}
+
+.results-group-row th {
+  background: var(--color-surface-alt);
+  text-align: left;
+  font-size: var(--font-sm);
+}
+
+.result-high,
+.result-low {
+  background: color-mix(in srgb, var(--color-danger) 10%, transparent);
+  color: var(--color-danger);
+}
+
+.bloodwork-extras {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-3);
+  margin-bottom: var(--spacing-2);
+}
+
+.bloodwork-extra {
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-sm);
+}
+
+.bloodwork-extra input {
+  width: 7em;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}

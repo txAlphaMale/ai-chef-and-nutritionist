@@ -1135,6 +1135,30 @@ export const WIKI_ENTRIES = [
       {
         type: "p",
         text:
+          "**More than lipids.** Chef also imports non-HDL, fasting insulin, uric acid, ALT, AST, hs-CRP, " +
+          "creatinine, eGFR, ferritin, vitamin D, B12, folate, TSH, tTG-IgA, sodium and potassium, plus whether " +
+          "the sample was fasting. Nothing is required to be abnormal: every result is stored, and the meal " +
+          "planner is told about any that fall **outside the typical lab range**.",
+      },
+      {
+        type: "p",
+        text:
+          "**Whose report is it?** Chef reads the patient name and date of birth printed on the report (they are " +
+          "shown, never stored) and compares them with your household members. A match pre-selects that person; " +
+          "a report for someone who is not a household member, or that fits two people, leaves the member blank " +
+          "and asks you to confirm before saving under anyone.",
+      },
+      {
+        type: "p",
+        text:
+          "**No duplicates.** Importing the same report twice saves nothing the second time. A second report " +
+          "from the same draw (say an A1c PDF next to the lipid PDF) is merged into that person's existing entry " +
+          "for that date, filling only the blanks. If a value differs from one already saved for that date, " +
+          "nothing is saved and you are told which values conflict.",
+      },
+      {
+        type: "p",
+        text:
           "**What Chef will not do.** A result printed as a limit (\"<10\", \">1000\") is **not stored as a " +
           "number** -- it is a bound, not a measurement. A value with no unit is accepted only if the number " +
           "makes sense in the usual unit (an LDL of 3.1 is refused, not guessed to be mmol/L). Lp(a) is kept in " +
@@ -1156,6 +1180,35 @@ export const WIKI_ENTRIES = [
           "Google Health Connect has no stable documented export format, so its files go through free-text " +
           "AI extraction instead of a guessed parser. Every import is a preview you confirm; nothing reaches " +
           "your health history until you accept it.",
+      },
+    ],
+  },
+  {
+    id: "results-overview",
+    category: "Health & nutrition",
+    title: "Results overview: every test, every person",
+    body: [
+      {
+        type: "p",
+        text:
+          "Health > **Results overview** is a table with one row per test and one column per household member, " +
+          "showing each person's **latest** result for that test and the **date of the entry it came from**. " +
+          "Tests have their own dates (a lipid panel in May, an A1c in June), so each cell carries its own. " +
+          "**N/A** means nothing has been imported or entered for that test.",
+      },
+      {
+        type: "p",
+        text:
+          "A value shown in red is outside the typical adult lab range (sex-specific where that matters, using the " +
+          "member's sex on their profile). Those same flagged values, with a short note on the dietary factors " +
+          "commonly linked to them, are what the meal planner receives. The ranges are the commonly printed " +
+          "intervals, not a diagnosis; **your lab's own range can differ** and is shown in the import preview.",
+      },
+      {
+        type: "note",
+        text:
+          "tTG-IgA is shown but never flagged: its scale differs between lab kits, so compare it with the range " +
+          "printed on your own report. Lp(a) is shown in the unit the lab printed.",
       },
     ],
   },
@@ -1435,6 +1488,15 @@ export const WIKI_ENTRIES = [
     category: "Data",
     title: "Where your data actually lives",
     body: [
+      {
+        type: "p",
+        text:
+          "**Health data is encrypted in the database.** Lab results, weight, blood pressure and notes are stored " +
+          "as encrypted values, so a copy of the database file on its own shows only ciphertext. The key " +
+          "(`secrets.key`) lives on the same volume and is included in backups so a restore works -- this " +
+          "protects against a stray copy of the `.db` file, not against someone who has your whole data volume " +
+          "or a full backup. Dates and which member an entry belongs to are not encrypted.",
+      },
       {
         type: "p",
         text:

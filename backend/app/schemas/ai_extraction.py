@@ -319,6 +319,9 @@ class ExtractedLabRow(BaseModel):
 
 class ExtractedLabReport(BaseModel):
     collected_date: str | None
+    # The patient as printed, for the wrong-person check only (never stored).
+    patient_name: str | None
+    patient_dob: str | None
     # Bounded for the same reason ExtractedIngredientLines.blocks is: an
     # unbounded array gives a small model no point at which to stop.
     rows: list[ExtractedLabRow] = Field(max_length=60)

@@ -17,7 +17,7 @@ from datetime import timedelta
 from sqlalchemy.orm import Session
 
 from app.models import HealthMetricEntry, HouseholdMember
-from app.services import knowledge_service, ollama_client
+from app.services import health_metrics, knowledge_service, ollama_client
 from app.services.recipe_service import _extract_json_object, _safe_float, _safe_int, extract_pdf_text
 
 # --- BMI -----------------------------------------------------------------
@@ -160,6 +160,43 @@ def _latest_value_per_metric(entry_dicts: list[dict]) -> dict:
     return latest
 
 
+def _entry_value_dict(e: HealthMetricEntry) -> dict:
+    """Every tracked value of one entry, by field name (newest-first callers
+    feed these to _latest_value_per_metric)."""
+    fields = [m.key for m in health_metrics.METRICS] + [
+        "blood_pressure_systolic", "blood_pressure_diastolic", "lpa_value", "lpa_unit", "fasting",
+    ]
+    d = {f: getattr(e, f, None) for f in dict.fromkeys(fields)}
+    d["entry_date"] = e.entry_date
+    return d
+
+
+def out_of_range_summary(latest: dict, sex: str | None) -> str:
+    """"uric acid 8.1 mg/dL (high), ALT 62 U/L (high); diet factors commonly
+    linked: ..." for the metrics outside their typical range, or "".
+    Only flagged metrics appear -- an in-range result adds nothing the
+    planner needs. See health_metrics for what the ranges are and are not."""
+    flagged, hints = [], []
+    for m in health_metrics.METRICS:
+        status = health_metrics.metric_status(m.key, latest.get(m.key), sex)
+        if status in ("low", "high"):
+            flagged.append(f"{m.label} {latest[m.key]:g} {m.unit} ({status})")
+            if m.diet_hint and m.diet_hint not in hints:
+                hints.append(m.diet_hint)
+    if health_metrics.lpa_status(latest.get("lpa_value"), latest.get("lpa_unit")) == "high":
+        unit = "mg/dL" if latest["lpa_unit"] == "mg_dl" else "nmol/L"
+        flagged.append(f"Lp(a) {latest['lpa_value']:g} {unit} (high)")
+    if health_metrics.bp_status(latest.get("blood_pressure_systolic"), latest.get("blood_pressure_diastolic")) == "high":
+        flagged.append(f"blood pressure {latest['blood_pressure_systolic']}/{latest['blood_pressure_diastolic']} (high)")
+        hints.append("sodium and overall dietary pattern")
+    if not flagged:
+        return ""
+    text = "outside typical lab range: " + ", ".join(flagged)
+    if hints:
+        text += "; diet factors commonly linked: " + ", ".join(hints)
+    return text
+
+
 def build_health_context_summary(db: Session) -> str:
     members = db.query(HouseholdMember).all()
     lines = []
@@ -172,23 +209,7 @@ def build_health_context_summary(db: Session) -> str:
         )
         if not entries:
             continue
-        entry_dicts = [
-            {
-                "entry_date": e.entry_date,
-                "weight_kg": e.weight_kg,
-                "bmi": e.bmi,
-                "ldl_mg_dl": e.ldl_mg_dl,
-                "hdl_mg_dl": e.hdl_mg_dl,
-                "total_cholesterol_mg_dl": e.total_cholesterol_mg_dl,
-                # Backlog B18.1
-                "apob_mg_dl": e.apob_mg_dl,
-                "lpa_value": e.lpa_value,
-                "lpa_unit": e.lpa_unit,
-                "hba1c_percent": e.hba1c_percent,
-                "waist_cm": e.waist_cm,
-            }
-            for e in entries
-        ]
+        entry_dicts = [_entry_value_dict(e) for e in entries]
         latest = _latest_value_per_metric(entry_dicts)
         # Waist-to-height needs the member's height, which lives on the
         # member rather than the entry (B18.3).
@@ -196,6 +217,9 @@ def build_health_context_summary(db: Session) -> str:
         weight_trend = compute_metric_trend(entry_dicts, "weight_kg")
         line = format_member_health_line(member.name, latest, weight_trend)
         if line:
+            flagged = out_of_range_summary(latest, member.sex)
+            if flagged:
+                line += "; " + flagged
             lines.append(line)
     return "\n".join(lines)
 
@@ -317,6 +341,135 @@ def normalize_lpa_unit(raw) -> str | None:
     if text in ("nmol_l", "nmoll", "nmol_perl", "nmol_per_l"):
         return "nmol_l"
     return None
+
+
+# --- Import-row confirm: no duplicates, fill-the-blanks merge -----------------
+
+_NON_VALUE_FIELDS = {"entry_date", "household_member_id", "source", "notes", "bmi"}
+# lpa_unit and BP travel with their value; compared as a unit/pair, below.
+_PAIRED = {"lpa_unit"}
+
+
+class ImportConflict(Exception):
+    def __init__(self, conflicts: list[dict]):
+        super().__init__("conflicting values on that date")
+        self.conflicts = conflicts
+
+
+def _same(a, b) -> bool:
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(float(a) - float(b)) <= 1e-6
+    return a == b
+
+
+def merge_import_row(db: Session, member_id: int, entry_date, values: dict) -> tuple[str, HealthMetricEntry | None, list[str]]:
+    """Add one imported row for a member without duplicating anything.
+
+    Looks at the member's existing entries for that DATE:
+      - no entry               -> created
+      - some values new        -> merged into the newest entry that day (blanks only)
+      - all values present     -> duplicate (nothing written)
+      - a value differs        -> ImportConflict; NOTHING is written
+    Re-uploading the same report is therefore harmless, and a second report
+    from the same draw (an A1c PDF beside the lipid PDF) joins the first
+    entry instead of making a second one."""
+    same_day = (
+        db.query(HealthMetricEntry)
+        .filter_by(household_member_id=member_id, entry_date=entry_date)
+        .order_by(HealthMetricEntry.id.desc())
+        .all()
+    )
+    incoming = {k: v for k, v in values.items() if v is not None and k not in _NON_VALUE_FIELDS and k not in _PAIRED}
+    if "lpa_value" in incoming and not values.get("lpa_unit"):
+        incoming.pop("lpa_value")  # a bare Lp(a) number never joins a trend (see models/health.py)
+    if not same_day:
+        return "created", None, list(incoming)
+
+    conflicts, to_fill = [], []
+    for field, value in incoming.items():
+        present = [getattr(e, field) for e in same_day if getattr(e, field) is not None]
+        if any(_same(p, value) for p in present):
+            if field == "lpa_value" and not any(
+                _same(e.lpa_value, value) and e.lpa_unit == values.get("lpa_unit") for e in same_day
+            ):
+                conflicts.append({"field": field, "existing": present[0], "incoming": value})
+            continue
+        if present:
+            conflicts.append({"field": field, "existing": present[0], "incoming": value})
+        else:
+            to_fill.append(field)
+    if conflicts:
+        raise ImportConflict(conflicts)
+    if not to_fill:
+        return "duplicate", same_day[0], []
+    target = same_day[0]
+    for field in to_fill:
+        setattr(target, field, incoming[field])
+    if "lpa_value" in to_fill:
+        target.lpa_unit = values.get("lpa_unit")
+    if values.get("notes") and not target.notes:
+        target.notes = values["notes"]
+    return "merged", target, to_fill
+
+
+# --- Results overview: each metric a row, each member a column ---------------
+
+
+def build_overview(db: Session) -> dict:
+    """Latest value of EVERY tracked metric per member, with the date of the
+    entry it came from and whether it is outside its typical range. A metric
+    nobody has a value for still gets a row (cells empty -> "N/A" in the UI),
+    so a gap in the household's data is visible rather than hidden."""
+    members = db.query(HouseholdMember).order_by(HouseholdMember.id).all()
+    latest_by_member: dict[int, dict[str, tuple]] = {}  # key -> (value, date, entry)
+    for m in members:
+        entries = (
+            db.query(HealthMetricEntry)
+            .filter_by(household_member_id=m.id)
+            .order_by(HealthMetricEntry.entry_date.desc(), HealthMetricEntry.id.desc())
+            .all()
+        )
+        got: dict[str, tuple] = {}
+        for e in entries:
+            for key in [mt.key for mt in health_metrics.METRICS] + ["blood_pressure", "lpa"]:
+                if key in got:
+                    continue
+                if key == "blood_pressure":
+                    if e.blood_pressure_systolic is not None and e.blood_pressure_diastolic is not None:
+                        got[key] = ((e.blood_pressure_systolic, e.blood_pressure_diastolic), e.entry_date)
+                elif key == "lpa":
+                    if e.lpa_value is not None and e.lpa_unit:
+                        got[key] = ((e.lpa_value, e.lpa_unit), e.entry_date)
+                else:
+                    v = getattr(e, key, None)
+                    if v is not None:
+                        got[key] = (v, e.entry_date)
+        latest_by_member[m.id] = got
+
+    def cell_for(member, key):
+        hit = latest_by_member[member.id].get(key)
+        if hit is None:
+            return {}
+        value, d = hit
+        if key == "blood_pressure":
+            return {"display": f"{value[0]}/{value[1]}", "date": d, "unit": "mmHg",
+                    "status": health_metrics.bp_status(*value), "range": "< 130/80"}
+        if key == "lpa":
+            unit = "mg/dL" if value[1] == "mg_dl" else "nmol/L"
+            return {"value": value[0], "unit": unit, "date": d, "status": health_metrics.lpa_status(*value),
+                    "range": f"< {health_metrics.LPA_HI[value[1]]:g} {unit}"}
+        return {"value": value, "date": d, "status": health_metrics.metric_status(key, value, member.sex),
+                "range": health_metrics.range_text(key, member.sex)}
+
+    rows = []
+    order = {g: i for i, g in enumerate(health_metrics.GROUPS)}
+    spec = [(m.key, m.label, m.unit, m.group) for m in health_metrics.METRICS]
+    spec += [("blood_pressure", "Blood pressure", "mmHg", "Body"), ("lpa", "Lipoprotein(a)", "mg/dL or nmol/L", "Lipids")]
+    spec.sort(key=lambda r: order[r[3]])  # stable: keeps registry order within a group
+    for key, label, unit, group in spec:
+        rows.append({"key": key, "label": label, "unit": unit, "group": group,
+                     "cells": {str(m.id): cell_for(m, key) for m in members}})
+    return {"members": [{"id": m.id, "name": m.name} for m in members], "rows": rows}
 
 
 # --- Wearable/health-platform import (backlog B8.2) -------------------

@@ -74,7 +74,7 @@ def test_scanned_pdf_goes_to_the_vision_model_and_rows_are_flagged(db_session, m
     import json
 
     rows = [{"label": "LDL Cholesterol", "result": "131", "unit": "mg/dL", "reference_range": None, "flag": None}]
-    raw = json.dumps({"collected_date": "2026-05-05", "rows": rows})
+    raw = json.dumps({"collected_date": "2026-05-05", "patient_name": None, "patient_dob": None, "rows": rows})
     monkeypatch.setattr(imp, "_call_vision_model", lambda db, png: (imp._parse_report(raw), raw))
     out = imp.import_scanned_pdf(db_session, _make_pdf([[(40, "hello")]]))
     e = out["entries"][0]

@@ -22,6 +22,7 @@ import io
 
 from sqlalchemy.orm import Session
 
+from app.models import HouseholdMember
 from app.schemas.ai_extraction import ExtractedLabReport, schema_of
 from app.services import lab_parse_service as lab
 from app.services import log_service, ollama_client
@@ -44,13 +45,58 @@ prior result, never a goal or "optimal" value.
 - "reference_range": the printed reference range, or null.
 - "flag": H, L, High, Low, * or similar if printed, else null.
 - "collected_date": the date the sample was COLLECTED (not reported or \
-printed), as printed, or null.
+printed), as printed, or null
+- "patient_name" and "patient_dob": the patient's name and date of birth \
+exactly as printed on the report, or null.
 Include cholesterol (total, LDL, HDL, non-HDL), triglycerides, glucose, \
-hemoglobin A1c, apolipoprotein B, lipoprotein(a), weight, waist and blood \
-pressure rows. Skip everything else. If a value is not clearly printed, \
+non-HDL cholesterol, hemoglobin A1c, apolipoprotein B, lipoprotein(a), \
+glucose, insulin, uric acid, ALT, AST, hs-CRP, creatinine, eGFR, ferritin, \
+vitamin D, vitamin B12, folate, TSH, tTG IgA, sodium, potassium, weight, \
+waist and blood pressure rows. Skip everything else. If a value is not clearly printed, \
 leave the row out -- never guess.
 
 {content}"""
+
+
+def match_patient(db: Session, name: str | None, dob) -> dict:
+    """Which household member a report is for, from the name/DOB it prints.
+
+    match      -- name AND date of birth agree with exactly one member.
+    possible   -- one of them agrees with exactly one member and nothing
+                  contradicts it.
+    mismatch   -- the report prints an identity and NO member fits it.
+    conflict   -- name fits one member but date of birth fits another.
+    ambiguous  -- several members fit equally.
+    unknown    -- the report prints no identity (e.g. a photo crop).
+    The identity is for display and the wrong-person warning only."""
+    out = {"status": "unknown", "member_id": None, "found_name": name, "found_dob": dob.isoformat() if dob else None}
+    if not name and not dob:
+        return out
+    members = db.query(HouseholdMember).all()
+    name_ok = {m.id for m in members if name and lab.name_matches(m.name, name)}
+    dob_ok = {m.id for m in members if dob and m.birth_date and m.birth_date == dob}
+    both = name_ok & dob_ok
+    if len(both) == 1:
+        out.update(status="match", member_id=next(iter(both)))
+    elif len(both) > 1:
+        out["status"] = "ambiguous"
+    elif name_ok and dob_ok:
+        out["status"] = "conflict"
+    elif len(name_ok | dob_ok) == 1:
+        # Only one printed fact agrees; it is fine unless the OTHER printed
+        # fact exists and points nowhere (e.g. right name, different birth date).
+        only = next(iter(name_ok | dob_ok))
+        member = next(m for m in members if m.id == only)
+        contradicts = bool(
+            (name and dob and not dob_ok and member.birth_date and member.birth_date != dob)
+            or (name and dob and not name_ok)
+        )
+        out.update(status="mismatch" if contradicts else "possible", member_id=None if contradicts else only)
+    elif len(name_ok | dob_ok) > 1:
+        out["status"] = "ambiguous"
+    else:
+        out["status"] = "mismatch"
+    return out
 
 
 def _call_text_model(db: Session, text: str) -> tuple[ExtractedLabReport | None, str]:
@@ -148,6 +194,7 @@ def results_to_entries(results: list[lab.LabResult], doc_date: str | None, doc_w
 
 def import_text(db: Session, text: str, *, allow_ai: bool = True) -> dict:
     results = lab.parse_lab_lines(text)
+    patient = match_patient(db, *lab.find_patient(text))
     found = sum(1 for r in results if r.value is not None or r.systolic is not None)
     doc_date, doc_warnings = lab.find_report_date(text)
     doc_warnings = [*doc_warnings, *lab.report_notes(text)]
@@ -165,7 +212,10 @@ def import_text(db: Session, text: str, *, allow_ai: bool = True) -> dict:
         results = merge(results, ai_results)
         method = "text+ai" if found else "ai"
     entries = results_to_entries(results, doc_date.isoformat() if hasattr(doc_date, "isoformat") else doc_date, doc_warnings)
-    return {"entries": entries, "method": method, "raw_model_output": raw_output}
+    fasting = lab.report_fasting(text)
+    for e in entries:
+        e["fasting"] = fasting
+    return {"entries": entries, "method": method, "raw_model_output": raw_output, "patient": patient}
 
 
 def import_image(db: Session, image_bytes: bytes) -> dict:
@@ -173,7 +223,21 @@ def import_image(db: Session, image_bytes: bytes) -> dict:
     results = rows_to_results(report, None)
     doc_date = lab.parse_date_string(report.collected_date) if report else None
     warnings = [] if doc_date else ["No date read from the photo -- choose one."]
-    return {"entries": results_to_entries(results, doc_date, warnings), "method": "ai_image", "raw_model_output": raw}
+    return {
+        "entries": results_to_entries(results, doc_date, warnings),
+        "method": "ai_image",
+        "raw_model_output": raw,
+        "patient": _patient_from_report(db, report),
+    }
+
+
+def _patient_from_report(db: Session, report: ExtractedLabReport | None) -> dict:
+    if report is None:
+        return match_patient(db, None, None)
+    dob = lab.parse_date_string(report.patient_dob)
+    from datetime import date as _date
+
+    return match_patient(db, report.patient_name, _date.fromisoformat(dob) if dob else None)
 
 
 def render_pdf_pages(pdf_bytes: bytes, limit: int = MAX_SCANNED_PAGES) -> list[bytes]:
@@ -193,11 +257,14 @@ def import_scanned_pdf(db: Session, pdf_bytes: bytes) -> dict:
     results: list[lab.LabResult] = []
     raws: list[str] = []
     doc_date: str | None = None
+    patient = match_patient(db, None, None)
     for png in render_pdf_pages(pdf_bytes):
         report, raw = _call_vision_model(db, png)
+        if patient["status"] == "unknown" and report is not None and (report.patient_name or report.patient_dob):
+            patient = _patient_from_report(db, report)
         raws.append(raw)
         results = merge(results, rows_to_results(report, None))
         doc_date = doc_date or (lab.parse_date_string(report.collected_date) if report else None)
     warnings = ["This PDF has no text layer; it was read as images."] + ([] if doc_date else ["No date read -- choose one."])
     log_service.info("lab_import", f"scanned PDF read via vision model: {len(results)} rows")
-    return {"entries": results_to_entries(results, doc_date, warnings), "method": "ai_scanned_pdf", "raw_model_output": "\n".join(raws)}
+    return {"entries": results_to_entries(results, doc_date, warnings), "method": "ai_scanned_pdf", "raw_model_output": "\n".join(raws), "patient": patient}

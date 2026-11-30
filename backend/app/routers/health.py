@@ -19,9 +19,11 @@ from app.database import SessionLocal, get_db
 from app.models import HealthMetricEntry, HouseholdMember
 from app.schemas.health import (
     HealthBloodworkImportResponse,
+    HealthImportRowResponse,
     HealthMetricEntryCreate,
     HealthMetricEntryRead,
     HealthMetricEntryUpdate,
+    HealthOverviewResponse,
     HealthTrendsResponse,
     HealthWearableImportResponse,
     MetricTrend,
@@ -197,6 +199,49 @@ def get_trends(household_member_id: int, window_days: int = 90, db: Session = De
         household_member_id=household_member_id,
         **{field: MetricTrend(**trend) if trend else None for field, trend in trends.items()},
     )
+
+
+@router.get("/overview", response_model=HealthOverviewResponse)
+def get_overview(db: Session = Depends(get_db)):
+    """Every tracked metric (rows) by household member (columns): the latest
+    value, the date of the entry it came from, and its typical-range status.
+    Declared before the dynamic /metrics/{id} routes (see the module docstring)."""
+    return health_service.build_overview(db)
+
+
+@router.post("/metrics/import-row", response_model=HealthImportRowResponse)
+def import_row(payload: HealthMetricEntryCreate, db: Session = Depends(get_db)):
+    """Confirm one row of an import preview -- WITHOUT duplicating data.
+
+    The same report uploaded twice is reported as `duplicate`; a second
+    report from the same date fills in the blanks of the existing entry
+    (`merged`); a value that differs from what is already stored for that
+    member and date is a 409 listing each conflict, and nothing is written.
+    Manual entry (POST /metrics) is untouched."""
+    if payload.household_member_id is None:
+        raise HTTPException(status_code=400, detail="Choose a household member for this entry")
+    if db.get(HouseholdMember, payload.household_member_id) is None:
+        raise HTTPException(status_code=404, detail="Household member not found")
+    values = payload.model_dump()
+    try:
+        status, target, added = health_service.merge_import_row(
+            db, payload.household_member_id, payload.entry_date, values
+        )
+    except health_service.ImportConflict as exc:
+        raise HTTPException(status_code=409, detail={"message": "Conflicts with values already saved for that date", "conflicts": exc.conflicts}) from exc
+    if status == "created":
+        data = {**values, "source": "import"}
+        if not data.get("lpa_unit"):
+            data["lpa_value"] = None  # a bare Lp(a) number never joins a trend
+        data["bmi"] = _compute_bmi_for_entry(db, payload.household_member_id, data.get("weight_kg"))
+        target = HealthMetricEntry(**data)
+        db.add(target)
+    elif status == "merged" and "weight_kg" in added:
+        target.bmi = _compute_bmi_for_entry(db, payload.household_member_id, target.weight_kg)
+    db.commit()
+    if target is not None:
+        db.refresh(target)
+    return HealthImportRowResponse(status=status, entry=target, added_fields=added)
 
 
 @router.post("/metrics", response_model=HealthMetricEntryRead, status_code=201)

@@ -22,7 +22,7 @@ def test_readable_report_makes_no_model_call(db_session, monkeypatch):
 
 
 def _fake_model(rows, date=None):
-    raw = json.dumps({"collected_date": date, "rows": rows})
+    raw = json.dumps({"collected_date": date, "patient_name": None, "patient_dob": None, "rows": rows})
     return imp._parse_report(raw), raw
 
 

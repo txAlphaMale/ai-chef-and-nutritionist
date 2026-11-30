@@ -6,6 +6,8 @@ import InfoTip from "../components/InfoTip";
 import { useBackgroundJob } from "../hooks/useBackgroundJob";
 import { formatDate, todayIso } from "../utils/datetime";
 import { kgToLbs, lbsToKg } from "../utils/units";
+import { EXTRA_LAB_FIELDS } from "../utils/healthFields";
+import ResultsOverview from "../components/ResultsOverview";
 
 
 
@@ -79,6 +81,11 @@ export default function HealthPage() {
   const [bloodworkEnqueueError, setBloodworkEnqueueError] = useState(null);
   const [bloodworkPreview, setBloodworkPreview] = useState([]); // [{ _key, entry_date, weight_lbs, ldl_mg_dl, ..., member_id }]
   const [bloodworkConfirming, setBloodworkConfirming] = useState(false);
+  // Who the report says it is for (name/DOB as printed) and which household
+  // member that matches -- see lab_import_service.match_patient. Shown, never stored.
+  const [bloodworkPatient, setBloodworkPatient] = useState(null);
+  const [bloodworkNotice, setBloodworkNotice] = useState(null);
+  const [overviewVersion, setOverviewVersion] = useState(0); // bump to refetch the results overview
   const bloodworkImporting = bloodworkJob.busy;
 
   // Backlog B8.2 -- wearable/health-platform import (weight + daily step
@@ -298,6 +305,18 @@ export default function HealthPage() {
   useEffect(() => {
     if (!bloodworkJob.result) return;
     const entries = bloodworkJob.result.entries || [];
+    const patient = bloodworkJob.result.patient || { status: "unknown" };
+    setBloodworkPatient(patient);
+    setBloodworkNotice(null);
+    // A matched report pre-selects ITS member; a report that names someone
+    // who is not a household member (or two people) leaves the choice blank
+    // rather than silently filing it under whoever is selected on this page.
+    const defaultMember =
+      (patient.status === "match" || patient.status === "possible") && patient.member_id
+        ? patient.member_id
+        : ["mismatch", "conflict", "ambiguous"].includes(patient.status)
+          ? ""
+          : (selectedMemberId ?? "");
     setBloodworkPreview(
       entries.map((e, i) => ({
         _key: `${Date.now()}-${i}`,
@@ -315,9 +334,11 @@ export default function HealthPage() {
         lpa_unit: e.lpa_unit ?? "",
         hba1c_percent: e.hba1c_percent ?? "",
         waist_cm: e.waist_cm ?? "",
+        extras: Object.fromEntries(EXTRA_LAB_FIELDS.map((f) => [f.key, e[f.key] ?? ""])),
+        fasting: e.fasting ?? null,
         warnings: e.warnings || [],
         provenance: e.provenance || {},
-        member_id: selectedMemberId ?? "",
+        member_id: defaultMember,
       }))
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -351,49 +372,94 @@ export default function HealthPage() {
     setBloodworkPreview((rows) => rows.filter((r) => r._key !== key));
   }
 
-  async function confirmBloodworkRow(row) {
+  // Returns true when the row is finished (saved, merged or already there).
+  async function confirmBloodworkRow(row, { quiet = false } = {}) {
     if (!row.member_id) {
       setError("Choose a household member for this entry before confirming.");
-      return;
+      return false;
+    }
+    // Wrong-person guard: the report named someone, and the chosen member is not them.
+    const p = bloodworkPatient;
+    const chosen = members.find((m) => m.id === Number(row.member_id));
+    const named = p?.found_name ? `${p.found_name}${p.found_dob ? ` (DOB ${p.found_dob})` : ""}` : null;
+    if (!quiet && named && p.status !== "unknown" && !(p.member_id && Number(row.member_id) === p.member_id)) {
+      const ok = window.confirm(
+        `This report is for ${named}, which does not match ${chosen ? chosen.name : "the chosen member"}.\n\n` +
+          "Save these results under that person anyway?"
+      );
+      if (!ok) return false;
     }
     setBloodworkConfirming(true);
     try {
-      await api.post("/health/metrics", {
+      const num = (v) => (v === "" || v == null ? null : Number(v));
+      const result = await api.post("/health/metrics/import-row", {
         household_member_id: Number(row.member_id),
         entry_date: row.entry_date,
         weight_kg: lbsToKg(row.weight_lbs),
-        ldl_mg_dl: row.ldl_mg_dl === "" ? null : Number(row.ldl_mg_dl),
-        hdl_mg_dl: row.hdl_mg_dl === "" ? null : Number(row.hdl_mg_dl),
-        total_cholesterol_mg_dl: row.total_cholesterol_mg_dl === "" ? null : Number(row.total_cholesterol_mg_dl),
-        triglycerides_mg_dl: row.triglycerides_mg_dl === "" ? null : Number(row.triglycerides_mg_dl),
-        blood_pressure_systolic: row.blood_pressure_systolic === "" ? null : Number(row.blood_pressure_systolic),
-        blood_pressure_diastolic: row.blood_pressure_diastolic === "" ? null : Number(row.blood_pressure_diastolic),
-        blood_glucose_mg_dl: row.blood_glucose_mg_dl === "" ? null : Number(row.blood_glucose_mg_dl),
-        apob_mg_dl: row.apob_mg_dl === "" ? null : Number(row.apob_mg_dl),
+        ldl_mg_dl: num(row.ldl_mg_dl),
+        hdl_mg_dl: num(row.hdl_mg_dl),
+        total_cholesterol_mg_dl: num(row.total_cholesterol_mg_dl),
+        triglycerides_mg_dl: num(row.triglycerides_mg_dl),
+        blood_pressure_systolic: num(row.blood_pressure_systolic),
+        blood_pressure_diastolic: num(row.blood_pressure_diastolic),
+        blood_glucose_mg_dl: num(row.blood_glucose_mg_dl),
+        apob_mg_dl: num(row.apob_mg_dl),
         // Lp(a) travels with its unit or not at all (see the model): a
         // number whose scale is unknown must not join a trend line.
         lpa_value: row.lpa_value === "" || !row.lpa_unit ? null : Number(row.lpa_value),
         lpa_unit: row.lpa_value === "" || !row.lpa_unit ? null : row.lpa_unit,
-        hba1c_percent: row.hba1c_percent === "" ? null : Number(row.hba1c_percent),
-        waist_cm: row.waist_cm === "" ? null : Number(row.waist_cm),
+        hba1c_percent: num(row.hba1c_percent),
+        waist_cm: num(row.waist_cm),
+        ...Object.fromEntries(Object.entries(row.extras || {}).map(([k, v]) => [k, num(v)])),
+        fasting: row.fasting,
         source: "import",
       });
+      const who = chosen ? chosen.name : "member";
+      setBloodworkNotice(
+        result.status === "duplicate"
+          ? `Already saved for ${who} on ${row.entry_date} -- nothing added.`
+          : result.status === "merged"
+            ? `Added to ${who}'s existing ${row.entry_date} entry: ${result.added_fields.join(", ")}.`
+            : `Saved a new ${row.entry_date} entry for ${who}.`
+      );
       discardBloodworkRow(row._key);
       if (Number(row.member_id) === selectedMemberId) await refreshMemberData(selectedMemberId);
+      setOverviewVersion((v) => v + 1);
+      return true;
     } catch (err) {
-      setError(err.message);
+      if (err.status === 409 && err.detail?.conflicts) {
+        setError(
+          `Not saved: ${err.detail.message}. ` +
+            err.detail.conflicts.map((c) => `${c.field} is already ${c.existing} (this report says ${c.incoming})`).join("; ") +
+            ". Edit or discard this row."
+        );
+      } else {
+        setError(err.message);
+      }
+      return false;
     } finally {
       setBloodworkConfirming(false);
     }
   }
 
   async function confirmAllBloodworkRows() {
+    const p = bloodworkPatient;
+    const mismatched = bloodworkPreview.filter(
+      (r) => p?.found_name && p.status !== "unknown" && !(p.member_id && Number(r.member_id) === p.member_id)
+    );
+    if (mismatched.length > 0) {
+      const ok = window.confirm(
+        `This report is for ${p.found_name}${p.found_dob ? ` (DOB ${p.found_dob})` : ""}, which does not match the ` +
+          "member chosen on one or more rows.\n\nSave all rows under the chosen members anyway?"
+      );
+      if (!ok) return;
+    }
     for (const row of bloodworkPreview) {
        
       // same reasoning as anywhere else in this app that posts several
       // rows in sequence: keeps error attribution to one row at a time
       // rather than racing several POSTs against the same member's log.
-      await confirmBloodworkRow(row);
+      await confirmBloodworkRow(row, { quiet: true });
     }
   }
 
@@ -738,6 +804,8 @@ export default function HealthPage() {
         )}
       </div>
 
+      <ResultsOverview refreshKey={overviewVersion} />
+
       {selectedMember && (
         <div className="card">
           <h3>{selectedMember.name}'s health metrics</h3>
@@ -951,6 +1019,10 @@ export default function HealthPage() {
                 )}
               </form>
 
+              {bloodworkNotice && <p className="hint">{bloodworkNotice}</p>}
+              {bloodworkPreview.length > 0 && bloodworkPatient && (
+                <PatientBanner patient={bloodworkPatient} members={members} />
+              )}
               {bloodworkPreview.length > 0 && (
                 <>
                   <table className="data-table">
@@ -1115,9 +1187,36 @@ export default function HealthPage() {
                             </button>
                           </td>
                         </tr>
-                        {(row.warnings.length > 0 || Object.keys(row.provenance).length > 0) && (
+                        {(row.warnings.length > 0 ||
+                          Object.keys(row.provenance).length > 0 ||
+                          EXTRA_LAB_FIELDS.some((f) => row.extras?.[f.key] !== "" && row.extras?.[f.key] != null)) && (
                           <tr className="bloodwork-notes-row">
                             <td colSpan={14}>
+                              {row.fasting === 0 && <p className="hint bloodwork-warning">Non-fasting sample.</p>}
+                              {row.fasting === 1 && <p className="hint">Fasting sample.</p>}
+                              <div className="bloodwork-extras">
+                                {EXTRA_LAB_FIELDS.filter((f) => row.extras?.[f.key] !== "" && row.extras?.[f.key] != null).map(
+                                  (f) => (
+                                    <label key={f.key} className="bloodwork-extra">
+                                      {f.label} ({f.unit})
+                                      <input
+                                        type="number"
+                                        step="any"
+                                        value={row.extras[f.key]}
+                                        onChange={(e) =>
+                                          setBloodworkPreview((rows) =>
+                                            rows.map((r) =>
+                                              r._key === row._key
+                                                ? { ...r, extras: { ...r.extras, [f.key]: e.target.value } }
+                                                : r
+                                            )
+                                          )
+                                        }
+                                      />
+                                    </label>
+                                  )
+                                )}
+                              </div>
                               {Object.entries(row.provenance).map(([field, p]) => (
                                 <span key={field} className="bloodwork-prov">
                                   {p.label} {p.raw_value}
@@ -1355,4 +1454,30 @@ export default function HealthPage() {
       <KnowledgeFilesPanel />
     </div>
   );
+}
+
+
+function PatientBanner({ patient, members }) {
+  const who = patient.found_name
+    ? `${patient.found_name}${patient.found_dob ? ` (DOB ${patient.found_dob})` : ""}`
+    : null;
+  const matched = members.find((m) => m.id === patient.member_id);
+  let cls = "hint";
+  let text;
+  if (patient.status === "match") {
+    text = `This report is for ${who}, which matches ${matched?.name ?? "a household member"} (name and date of birth).`;
+  } else if (patient.status === "possible") {
+    text = `This report is for ${who}. Only part of that matches ${matched?.name ?? "a household member"} -- check the member below.`;
+  } else if (patient.status === "unknown") {
+    text = "This report does not print a patient name or date of birth, so Chef cannot check who it belongs to. Choose the member yourself.";
+  } else {
+    cls = "error-text";
+    text =
+      patient.status === "conflict"
+        ? `This report is for ${who}: the name fits one household member and the date of birth another. Choose the member carefully.`
+        : patient.status === "ambiguous"
+          ? `This report is for ${who}, which fits more than one household member. Choose the member carefully.`
+          : `This report is for ${who}, who does not match any household member. Do not save it under someone else.`;
+  }
+  return <p className={cls}>{text}</p>;
 }

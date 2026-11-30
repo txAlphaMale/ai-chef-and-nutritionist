@@ -5,6 +5,7 @@ routers/health.py) rather than trusted from the client."""
 
 from __future__ import annotations
 
+import datetime as dt
 from datetime import date
 
 from pydantic import BaseModel, ConfigDict
@@ -31,6 +32,25 @@ class HealthMetricEntryBase(BaseModel):
     lpa_unit: str | None = None  # mg_dl | nmol_l
     hba1c_percent: float | None = None
     waist_cm: float | None = None
+    # 2026-11-30 -- extra imported labs; units are fixed in the field name
+    # (see health_metrics.py for labels and typical ranges).
+    non_hdl_mg_dl: float | None = None
+    fasting_insulin_uiu_ml: float | None = None
+    uric_acid_mg_dl: float | None = None
+    alt_u_l: float | None = None
+    ast_u_l: float | None = None
+    hscrp_mg_l: float | None = None
+    creatinine_mg_dl: float | None = None
+    egfr_ml_min: float | None = None
+    ferritin_ng_ml: float | None = None
+    vitamin_d_ng_ml: float | None = None
+    b12_pg_ml: float | None = None
+    folate_ng_ml: float | None = None
+    tsh_miu_l: float | None = None
+    ttg_iga_u_ml: float | None = None
+    sodium_mmol_l: float | None = None
+    potassium_mmol_l: float | None = None
+    fasting: int | None = None  # 1 fasting | 0 not fasting | None unknown
     notes: str | None = None
 
 
@@ -58,6 +78,25 @@ class HealthMetricEntryUpdate(BaseModel):
     lpa_unit: str | None = None  # mg_dl | nmol_l
     hba1c_percent: float | None = None
     waist_cm: float | None = None
+    # 2026-11-30 -- extra imported labs; units are fixed in the field name
+    # (see health_metrics.py for labels and typical ranges).
+    non_hdl_mg_dl: float | None = None
+    fasting_insulin_uiu_ml: float | None = None
+    uric_acid_mg_dl: float | None = None
+    alt_u_l: float | None = None
+    ast_u_l: float | None = None
+    hscrp_mg_l: float | None = None
+    creatinine_mg_dl: float | None = None
+    egfr_ml_min: float | None = None
+    ferritin_ng_ml: float | None = None
+    vitamin_d_ng_ml: float | None = None
+    b12_pg_ml: float | None = None
+    folate_ng_ml: float | None = None
+    tsh_miu_l: float | None = None
+    ttg_iga_u_ml: float | None = None
+    sodium_mmol_l: float | None = None
+    potassium_mmol_l: float | None = None
+    fasting: int | None = None  # 1 fasting | 0 not fasting | None unknown
     notes: str | None = None
 
 
@@ -115,6 +154,25 @@ class HealthBloodworkEntryPreview(BaseModel):
     lpa_unit: str | None = None  # mg_dl | nmol_l
     hba1c_percent: float | None = None
     waist_cm: float | None = None
+    # 2026-11-30 -- extra imported labs; units are fixed in the field name
+    # (see health_metrics.py for labels and typical ranges).
+    non_hdl_mg_dl: float | None = None
+    fasting_insulin_uiu_ml: float | None = None
+    uric_acid_mg_dl: float | None = None
+    alt_u_l: float | None = None
+    ast_u_l: float | None = None
+    hscrp_mg_l: float | None = None
+    creatinine_mg_dl: float | None = None
+    egfr_ml_min: float | None = None
+    ferritin_ng_ml: float | None = None
+    vitamin_d_ng_ml: float | None = None
+    b12_pg_ml: float | None = None
+    folate_ng_ml: float | None = None
+    tsh_miu_l: float | None = None
+    ttg_iga_u_ml: float | None = None
+    sodium_mmol_l: float | None = None
+    potassium_mmol_l: float | None = None
+    fasting: int | None = None  # 1 fasting | 0 not fasting | None unknown
     # Why a number is or is not here: warnings (conversions, refused
     # values, ambiguous columns) and per-field provenance (label as
     # printed, raw value, unit, converted?, verified against the text?).
@@ -122,8 +180,21 @@ class HealthBloodworkEntryPreview(BaseModel):
     provenance: dict[str, dict] = {}
 
 
+class HealthPatientMatch(BaseModel):
+    """Who the report says it is for, and which household member that is.
+    Read from the document only to warn about a wrong-person import; the
+    name and date of birth are shown in the preview and never stored.
+    status: match | possible | mismatch | conflict | ambiguous | unknown"""
+
+    status: str = "unknown"
+    member_id: int | None = None
+    found_name: str | None = None
+    found_dob: str | None = None
+
+
 class HealthBloodworkImportResponse(BaseModel):
     entries: list[HealthBloodworkEntryPreview]
+    patient: HealthPatientMatch = HealthPatientMatch()
     # "text" (read by ordinary code, no AI), "text+ai", "ai" (text the code
     # could not read), "ai_image", "ai_scanned_pdf". The preview says so.
     method: str = "text"
@@ -154,3 +225,42 @@ class HealthWearableImportResponse(BaseModel):
     # for why Health Connect specifically has no native path here.
     source_detail: str
     raw_model_output: str | None = None
+
+
+# --- Import-row confirm (dedup/merge) and the results overview ----------------
+
+
+class HealthImportRowResponse(BaseModel):
+    """created: a new entry. merged: filled blanks on an existing entry for
+    that member and date. duplicate: every value was already there."""
+
+    status: str
+    entry: HealthMetricEntryRead | None = None
+    added_fields: list[str] = []
+
+
+class OverviewMember(BaseModel):
+    id: int
+    name: str
+
+
+class OverviewCell(BaseModel):
+    value: float | None = None
+    display: str | None = None  # e.g. "128/82", "75 nmol/L" -- composite rows
+    unit: str | None = None
+    date: dt.date | None = None
+    status: str | None = None  # low | high | normal | None
+    range: str | None = None
+
+
+class OverviewRow(BaseModel):
+    key: str
+    label: str
+    unit: str
+    group: str
+    cells: dict[str, OverviewCell]  # keyed by str(member id)
+
+
+class HealthOverviewResponse(BaseModel):
+    members: list[OverviewMember]
+    rows: list[OverviewRow]

@@ -119,6 +119,85 @@ ANALYTES: dict[str, Analyte] = {
             "%", {"%": 1.0}, (3, 20), "Hemoglobin A1c",
         ),
         Analyte(
+            "non_hdl_mg_dl",
+            ("non hdl cholesterol", "non hdl", "non hdl c", "cholesterol non hdl", "non hdl chol"),
+            "mg/dl", CHOL_UNITS, (10, 600), "Non-HDL cholesterol",
+        ),
+        Analyte(
+            "fasting_insulin_uiu_ml",
+            ("insulin", "insulin fasting", "fasting insulin", "insulin serum"),
+            "uiu/ml", {"uiu/ml": 1.0, "miu/l": 1.0, "pmol/l": 0.1394}, (0.5, 300), "Fasting insulin",
+        ),
+        Analyte(
+            "uric_acid_mg_dl",
+            ("uric acid", "urate", "uric acid serum"),
+            "mg/dl", {"mg/dl": 1.0, "umol/l": 0.01681, "mmol/l": 16.81}, (1, 20), "Uric acid",
+        ),
+        Analyte("alt_u_l", ("alt", "sgpt", "alanine aminotransferase", "alt sgpt", "alanine transaminase"),
+                "u/l", {"u/l": 1.0, "iu/l": 1.0}, (2, 2000), "ALT"),
+        Analyte("ast_u_l", ("ast", "sgot", "aspartate aminotransferase", "ast sgot", "aspartate transaminase"),
+                "u/l", {"u/l": 1.0, "iu/l": 1.0}, (2, 2000), "AST"),
+        Analyte(
+            "hscrp_mg_l",
+            ("hs crp", "hscrp", "crp high sensitivity", "c reactive protein high sensitivity",
+             "c reactive protein cardiac", "high sensitivity crp", "crp cardiac", "cardio crp", "hs c reactive protein"),
+            "mg/l", {"mg/l": 1.0, "mg/dl": 10.0}, (0.05, 300), "hs-CRP",
+        ),
+        Analyte(
+            "creatinine_mg_dl",
+            ("creatinine", "creatinine serum", "creatinine blood"),
+            "mg/dl", {"mg/dl": 1.0, "umol/l": 0.011312}, (0.2, 15), "Creatinine",
+        ),
+        Analyte(
+            "egfr_ml_min",
+            ("egfr", "estimated gfr", "gfr estimated", "glomerular filtration rate estimated", "egfr cr",
+             "egfr non afr american", "egfr african american", "egfr non black", "egfr black"),
+            "ml/min", {"ml/min": 1.0}, (3, 200), "eGFR",
+        ),
+        Analyte(
+            "ferritin_ng_ml",
+            ("ferritin", "ferritin serum"),
+            "ng/ml", {"ng/ml": 1.0, "ug/l": 1.0, "ng/dl": 0.01}, (1, 5000), "Ferritin",
+        ),
+        Analyte(
+            "vitamin_d_ng_ml",
+            ("vitamin d", "vitamin d 25 oh", "vitamin d 25 hydroxy", "25 hydroxy vitamin d", "25 oh vitamin d",
+             "vitamin d 25 oh total", "vitamin d total 25 oh", "25 hydroxyvitamin d", "vitamin d3 25 hydroxy",
+             "vitamin d 25 hydroxy total"),
+            "ng/ml", {"ng/ml": 1.0, "nmol/l": 0.4006}, (3, 200), "Vitamin D",
+        ),
+        Analyte(
+            "b12_pg_ml",
+            ("vitamin b12", "b12", "cobalamin", "vitamin b 12", "vitamin b12 cobalamin"),
+            "pg/ml", {"pg/ml": 1.0, "pmol/l": 1.355, "ng/l": 1.0}, (50, 5000), "Vitamin B12",
+        ),
+        Analyte(
+            "folate_ng_ml",
+            ("folate", "folic acid", "folate serum", "folate rbc"),
+            "ng/ml", {"ng/ml": 1.0, "nmol/l": 0.4414}, (0.5, 100), "Folate",
+        ),
+        Analyte(
+            "tsh_miu_l",
+            ("tsh", "thyroid stimulating hormone", "tsh 3rd generation", "thyrotropin", "tsh ultrasensitive"),
+            "miu/l", {"miu/l": 1.0, "uiu/ml": 1.0}, (0.01, 150), "TSH",
+        ),
+        Analyte(
+            "ttg_iga_u_ml",
+            ("ttg iga", "tissue transglutaminase iga", "t transglutaminase iga", "tissue transglutaminase iga ab",
+             "transglutaminase iga", "ttg iga antibody", "tissue transglutaminase antibody iga"),
+            "u/ml", {"u/ml": 1.0, "u/l": 0.001, "iu/ml": 1.0}, (0, 1000), "tTG-IgA",
+        ),
+        Analyte(
+            "sodium_mmol_l",
+            ("sodium", "sodium serum"),
+            "mmol/l", {"mmol/l": 1.0, "meq/l": 1.0}, (100, 180), "Sodium",
+        ),
+        Analyte(
+            "potassium_mmol_l",
+            ("potassium", "potassium serum"),
+            "mmol/l", {"mmol/l": 1.0, "meq/l": 1.0}, (1.5, 9), "Potassium",
+        ),
+        Analyte(
             "weight_kg",
             ("weight", "body weight", "wt"),
             "kg", {"kg": 1.0, "lb": 0.45359237, "lbs": 0.45359237}, (20, 400), "Weight",
@@ -146,7 +225,7 @@ BP_LABELS = ("blood pressure", "bp", "blood pressure systolic diastolic")
 # when the model path proposes one.
 LOOK_ALIKES = (
     "cholesterol hdl ratio", "chol hdl ratio", "total cholesterol hdl ratio", "ldl hdl ratio",
-    "non hdl cholesterol", "non hdl", "vldl cholesterol", "vldl", "vldl cholesterol cal", "hdl large",
+    "vldl cholesterol", "vldl", "vldl cholesterol cal", "hdl large",
     "ldl particle number", "ldl size", "cholesterol ratio", "risk ratio",
 )
 
@@ -157,9 +236,15 @@ _UNIT_ALIASES = {
     "g/l": "g/l", "mg/l": "mg/l", "%": "%", "percent": "%", "mmol/mol": "mmol/mol",
     "kg": "kg", "lb": "lb", "lbs": "lbs", "pounds": "lb", "cm": "cm", "in": "in", "inches": "in",
     "mmhg": "mmhg",
+    "u/l": "u/l", "iu/l": "iu/l", "ng/ml": "ng/ml", "pg/ml": "pg/ml", "ng/dl": "ng/dl", "ng/l": "ng/l",
+    "ug/l": "ug/l", "µg/l": "ug/l", "uiu/ml": "uiu/ml", "µiu/ml": "uiu/ml", "miu/l": "miu/l", "mu/l": "miu/l",
+    "umol/l": "umol/l", "µmol/l": "umol/l", "pmol/l": "pmol/l", "meq/l": "meq/l", "u/ml": "u/ml", "iu/ml": "iu/ml",
+    "ml/min/1.73m2": "ml/min", "ml/min/1.73m²": "ml/min", "ml/min/1.73": "ml/min", "ml/min": "ml/min",
 }
 _UNIT_RE = re.compile(
-    r"(?i)(mg\s*/\s*d\s*l|mg\s*/\s*100\s*ml|mmol\s*/\s*(?:l|litre|liter)|nmol\s*/\s*l|g\s*/\s*l|mg\s*/\s*l|"
+    r"(?i)(?<![A-Za-z])(ml\s*/\s*min(?:\s*/\s*1\.73\s*m[2\u00b2])?|[u\u00b5\u03bc]?iu\s*/\s*ml|miu\s*/\s*l|mu\s*/\s*l|"
+    r"[u\u00b5\u03bc]mol\s*/\s*l|pmol\s*/\s*l|meq\s*/\s*l|ng\s*/\s*(?:ml|dl|l)|pg\s*/\s*ml|"
+    r"[u\u00b5\u03bc]g\s*/\s*l|(?:i?u)\s*/\s*(?:ml|l)|mg\s*/\s*d\s*l|mg\s*/\s*100\s*ml|mmol\s*/\s*(?:l|litre|liter)|nmol\s*/\s*l|g\s*/\s*l|mg\s*/\s*l|"
     r"mmol\s*/\s*mol|%|kg|lbs?|cm|inches|mmhg)(?![A-Za-z])"
 )
 _FLAG_RE = re.compile(r"(?i)^(h|l|hh|ll|a|\*|high|low|abnormal|critical|h\*|l\*|out of range|borderline|ab)$")
@@ -211,6 +296,9 @@ def match_label(label: str) -> str | None:
         for key, a in ANALYTES.items():
             if c in a.labels:
                 return key
+        # eGFR is printed with many suffixes ("eGFR Non-Afr. American", "eGFR (CKD-EPI 2021)").
+        if c.startswith("egfr"):
+            return "egfr_ml_min"
     return None
 
 
@@ -354,7 +442,7 @@ def resolve_value(
 # --- line parsing ------------------------------------------------------------
 
 _LABEL_VALUE_RE = re.compile(
-    rf"^\s*(?P<label>[A-Za-z][A-Za-z0-9 ,()/\-.&']*?)\s*[:\s]\s*(?=(?:[<>≤≥]=?|&lt;|&gt;)?\s*{_NUM}(?![\d]))"
+    rf"^\s*(?P<label>[A-Za-z][A-Za-z0-9 ,()/\-.&']*?)\s*[:\s]\s*(?=(?:[<>≤≥]=?|&lt;|&gt;)?\s*{_NUM}(?!\d|-[A-Za-z]))"
 )
 _BP_VALUE_RE = re.compile(r"(?P<sys>\d{2,3})\s*/\s*(?P<dia>\d{2,3})")
 
@@ -665,11 +753,86 @@ def report_notes(text: str) -> list[str]:
     return notes
 
 
+_FASTING_YES_RE = re.compile(r"(?i)\bfasting\s*:\s*(?:yes|y)\b|\bfasting specimen\b|\b(?<!non-)(?<!non )fasted\b")
+
+
+def report_fasting(text: str) -> int | None:
+    """1 fasting, 0 not fasting, None unknown. "Not fasting" wins over any
+    generic mention of fasting (reports repeat boilerplate about it)."""
+    if _NOT_FASTED_RE.search(text or ""):
+        return 0
+    if _FASTING_YES_RE.search(text or ""):
+        return 1
+    return None
+
+
+# --- who the report is for ---------------------------------------------------
+
+_DOB_RE = re.compile(r"(?i)(?:\bDOB\b|date of birth|birth\s*date|\bborn\b)\s*[:#]?\s*")
+_NAME_LABEL_RE = re.compile(r"(?i)^\s*(?:patient(?:\s+name)?|name)\s*[:#]\s*(?P<name>[^\n]{3,80})$")
+
+
+def find_patient(text: str) -> tuple[str | None, date | None]:
+    """(name, date of birth) as printed on the report, or None for either.
+
+    Read ONLY to warn when a report belongs to a different household member
+    than the one chosen; nothing here is stored. Looks at the first lines
+    that carry a "DOB:" (the usual page header, "BENTLEY, Jason DOB: 01/02/1970")
+    or a "Patient:" / "Name:" label."""
+    name = dob = None
+    lines = (text or "").split("\n")
+    for ln in lines[:80]:
+        m = _DOB_RE.search(ln)
+        if m:
+            if dob is None:
+                ds = dates_in(ln[m.end():m.end() + 24])
+                if not ds:  # DOB in "dd-Mon-yyyy" etc. is covered by dates_in; a bare date older than 1990 is not
+                    ds = _all_dates_any_year(ln[m.end():m.end() + 24])
+                dob = ds[0] if ds else None
+            if name is None:
+                before = ln[: m.start()].strip(" ,;:-")
+                if 3 <= len(before) <= 80 and re.search(r"[A-Za-z]{2}", before):
+                    name = before
+        nm = _NAME_LABEL_RE.match(ln)
+        if nm and name is None:
+            name = re.split(r"\s{2,}|\bDOB\b|\bMRN\b", nm.group("name"))[0].strip(" ,;:-")
+        if name and dob:
+            break
+    return name, dob
+
+
+def _all_dates_any_year(text: str) -> list[date]:
+    """dates_in() ignores years before 1990 (a sanity bound for report dates);
+    a date of birth is legitimately older."""
+    out = []
+    for rx, kind in _DATE_PATTERNS:
+        for m in rx.finditer(text or ""):
+            d = _to_date(kind, m.groups())
+            if d:
+                out.append(d)
+    return out
+
+
+def _name_tokens(name: str) -> list[str]:
+    return [t for t in re.split(r"[^a-z]+", (name or "").lower()) if len(t) > 1]
+
+
+def name_matches(member_name: str, found_name: str) -> bool:
+    """Every word of the member's name appears among the words on the report
+    (so "Jason" matches "BENTLEY, Jason M", and "Jason Bentley" matches too).
+    A single-word member name matches if that word is in the report name."""
+    mine, theirs = _name_tokens(member_name), set(_name_tokens(found_name))
+    return bool(mine) and all(t in theirs for t in mine)
+
+
 # --- assembling an entry -----------------------------------------------------
 
 ENTRY_FIELDS = [
     "weight_kg", "ldl_mg_dl", "hdl_mg_dl", "total_cholesterol_mg_dl", "triglycerides_mg_dl",
     "blood_glucose_mg_dl", "apob_mg_dl", "lpa_value", "hba1c_percent", "waist_cm",
+    "non_hdl_mg_dl", "fasting_insulin_uiu_ml", "uric_acid_mg_dl", "alt_u_l", "ast_u_l", "hscrp_mg_l",
+    "creatinine_mg_dl", "egfr_ml_min", "ferritin_ng_ml", "vitamin_d_ng_ml", "b12_pg_ml", "folate_ng_ml",
+    "tsh_miu_l", "ttg_iga_u_ml", "sodium_mmol_l", "potassium_mmol_l",
 ]
 
 
@@ -681,6 +844,7 @@ def build_entry(results: list[LabResult], entry_date: str | None, extra_warnings
     entry: dict = dict.fromkeys(ENTRY_FIELDS)
     entry.update(
         entry_date=entry_date, lpa_unit=None, blood_pressure_systolic=None, blood_pressure_diastolic=None,
+        fasting=None,
         warnings=list(extra_warnings or []), provenance={},
     )
     chosen: dict[str, LabResult] = {}
