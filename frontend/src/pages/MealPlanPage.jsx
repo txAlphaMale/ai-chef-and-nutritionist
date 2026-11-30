@@ -426,7 +426,7 @@ export default function MealPlanPage() {
         </div>
       )}
 
-      <div className="card">
+      <div className="card" data-tour="gemini-panel">
         <div className="page-toolbar">
           <h3 className="u-no-margin">
             Plan with another assistant (Gemini, etc.)

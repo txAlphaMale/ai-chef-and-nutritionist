@@ -541,7 +541,7 @@ respond with ONLY a JSON object (no other text, no markdown fences) with \
 a single key "entries": an array of objects, one per distinct calendar \
 date found in the content. Each entry object has these keys, using null \
 for anything not actually present -- NEVER invent a plausible-sounding \
-number:
+number (use at most 90 entries; if the export has more, take the most recent):
 - "entry_date": string "YYYY-MM-DD", or null if genuinely not stated
 - "weight_kg": body weight in KILOGRAMS -- convert from pounds if the \
 source uses lbs (kg = lbs / 2.20462), or null
@@ -561,12 +561,22 @@ def extract_wearable_text(raw_bytes: bytes, filename: str, content_type: str) ->
 
 
 def run_wearable_extraction(db: Session, content: str) -> str:
+    """Schema-constrained (ExtractedWearableReport), deterministic sampling --
+    the same mechanism every other extraction path uses, replacing the old
+    free-text prompt that relied on the bracket-scanning fallback."""
+    from app.schemas.ai_extraction import ExtractedWearableReport, schema_of
+
     budget = ollama_client.content_char_budget(
-        db, prompt_overhead_chars=len(WEARABLE_IMPORT_PROMPT), response_reserve_tokens=1500
+        db, prompt_overhead_chars=len(WEARABLE_IMPORT_PROMPT), response_reserve_tokens=3000
     )
     prompt = WEARABLE_IMPORT_PROMPT.format(content=content[:budget])
-    response = ollama_client.chat(db, [{"role": "user", "content": prompt}])
-    return ollama_client.extract_content(response)
+    return ollama_client.chat_json(
+        db,
+        [{"role": "user", "content": prompt}],
+        schema_of(ExtractedWearableReport),
+        model=ollama_client.get_extraction_model(db),
+        response_tokens=3000,
+    )
 
 
 def parse_wearable_ai_response(raw_text: str) -> list[dict]:

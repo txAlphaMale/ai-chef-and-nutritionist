@@ -325,3 +325,24 @@ class ExtractedLabReport(BaseModel):
     # Bounded for the same reason ExtractedIngredientLines.blocks is: an
     # unbounded array gives a small model no point at which to stop.
     rows: list[ExtractedLabRow] = Field(max_length=60)
+
+
+# --- Wearable / health-app exports (2026-11-30) -------------------------------
+
+
+class ExtractedWearableEntry(BaseModel):
+    """One calendar day from a fitness/health export (Health Connect, Withings
+    CSV...). Nullable, not optional, per this module's rule: the model must say
+    null rather than silently omit a key."""
+
+    entry_date: str | None
+    weight_kg: float | None
+    steps: int | None
+
+
+class ExtractedWearableReport(BaseModel):
+    # Bounded like every other model-facing array here: a daily export can
+    # run to hundreds of rows, and an unbounded list gives a small model no
+    # point at which to stop. Larger exports are better served by the
+    # deterministic Apple Health path, or imported in pieces.
+    entries: list[ExtractedWearableEntry] = Field(max_length=90)

@@ -9,7 +9,8 @@
 // existing class names. Add a data-tour attribute rather than depending on
 // layout-specific selectors when a new step needs a target.
 
-export const TOUR_STORAGE_KEY = "chef.tour.done.v1";
+// Bumped to v2 when the tour grew (Health tabs, eating targets, planning with another assistant) so everyone sees it once more.
+export const TOUR_STORAGE_KEY = "chef.tour.done.v2";
 export const TOUR_START_EVENT = "chef:start-tour";
 
 export const TOUR_STEPS = [
@@ -64,6 +65,17 @@ export const TOUR_STEPS = [
     wiki: "meal-plan-generation",
   },
   {
+    id: "gemini",
+    route: "/meal-plan",
+    target: '[data-tour="gemini-panel"]',
+    title: "Plan with Gemini (or another assistant)",
+    text:
+      "Copy a brief of your household into Gemini -- restrictions first, then each person's targets and what is " +
+      "in the pantry -- ask for a plan, and paste its reply here. You review it before anything is saved, and " +
+      "every ingredient is checked against your restrictions.",
+    wiki: "external-plan",
+  },
+  {
     id: "dining",
     route: "/dining",
     target: '[data-tour="nav-dining"]',
@@ -80,6 +92,29 @@ export const TOUR_STEPS = [
       "Set up each household member, log weight and lab results, and watch trends. Upload a lab report (PDF, " +
       "photo or CSV) and Chef reads the numbers into a preview you check before anything is saved.",
     wiki: "bloodwork-import",
+  },
+  {
+    id: "health-tabs",
+    route: "/health",
+    target: '[data-tour="health-tabs"]',
+    title: "Health has five tabs",
+    text:
+      "Overview: every test by person with its date (N/A where nothing is recorded, highlights outside the " +
+      "typical range). Log & trends: type results in and watch charts. Import results: lab PDFs, photos or CSVs, " +
+      "with a check that the report is for the right person and no duplicates. Household: members and " +
+      "preferences. Knowledge files: reference material for the planner.",
+    wiki: "results-overview",
+  },
+  {
+    id: "member-targets",
+    route: "/health",
+    target: '[data-tour="health-tabs"]',
+    title: "Different diets in one household",
+    text:
+      "On the Household tab, edit a member to give them their own eating pattern, a daily net-carb limit and " +
+      "notes. The planner shares one main meal where it can and adds small per-person adjustments where it " +
+      "cannot, and the meal plan checks net carbs day by day.",
+    wiki: "member-targets",
   },
   {
     id: "settings",

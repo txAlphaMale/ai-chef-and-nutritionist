@@ -260,9 +260,10 @@ sibling project ("Fiduciary"):
   seconds was returning full `JobRead.result` payloads nobody consumed
   — 298 KB every 2 seconds from every open page. Any endpoint hit on a
   short interval from a persistent UI element deserves this check.
-- **`GET /api/recipes` has no pagination** and was measured at 603 KB
-  for 129 recipes with a full-fat serializer — flagged as the thing most
-  likely to become a real problem as the recipe count grows further.
+- **`GET /api/recipes` has no pagination, on purpose.** It returns the slim `RecipeListRead`
+  (B24.1): 603 KB -> ~50 KB measured live 2026-11-30 for 144 recipes. Facets are computed client-side
+  over the whole list, so paging would silently make counts and filters describe one page. Revisit
+  (server-side faceting + paging together, B24.8) only past ~2000 recipes / ~1 MB per list load.
 - **A session's own passing `pytest` run says nothing about CI, and a
   green CI run says nothing about what's actually deployed.** Found
   2026-09-13: `main` had been red on GitHub Actions for 24 days across 4
@@ -421,17 +422,11 @@ else — inventing one in a rush would be exactly the kind of unverified
 claim this project's own house rules refuse to ship. Worth doing
 properly, not worth forcing into one session.
 
-**Still open, not attempted:**
-
-- **Wearable AI extraction** (`health_service.run_wearable_extraction`, the non-Apple-Health
-  path) still uses the free-text prompt + bracket-scanning fallback. Bloodwork no longer does --
-  see "Lab-report import" below.
-- `RecipeIngredient.resolved_at` is set by the resolution pipeline but
-  missing from both `RecipeIngredientRead`/`Base` and the `_to_read`/
-  `_to_list_read` dict — the same "silently dropped field" pattern this
-  file already warns about, just not user-visible data this time.
-- No pagination on `GET /api/recipes` (see the gotcha above) — still
-  open, still the thing most likely to bite as the catalog grows.
+**Resolved 2026-11-30:** wearable AI extraction is now schema-constrained (`ExtractedWearableReport`,
+max 90 entries; its lbs->kg conversion is still asked of the model, unlike bloodwork -- a candidate to move
+into Python); `RecipeIngredient.resolved_at` now reaches `RecipeIngredientRead` through `_to_read`;
+the `datetime.utcnow()` test warnings are gone; recipe-list pagination was re-measured and deliberately
+left out (see the gotcha above).
 
 ## LLM gateway, activity feedback, model pickers (2026-11-30)
 
@@ -528,7 +523,7 @@ Google Calendar view-only (one-way push; edits are not read back).
 ## Guided tour and WIKI
 
 `components/GuidedTour.jsx` + `tourSteps.js` (data-driven; `data-tour` attributes on the nav links;
-auto-starts once per browser via `localStorage chef.tour.done.v1`; header button "Take the tour"
+auto-starts once per browser via `localStorage chef.tour.done.v2` (bumped when the tour grew so everyone sees it once more); header button "Take the tour"
 dispatches `chef:start-tour`). `npm run ssr-probe` fails if a tour step's `wiki` id is not a real
 `WIKI_ENTRIES` id. Add a tour step when you add a page; add/refresh the WIKI entry in the same commit.
 

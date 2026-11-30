@@ -89,6 +89,9 @@ def _to_read(
             "off_barcode": ing.off_barcode,
             "nutrition_per_100g": ing.nutrition_per_100g,
             "density_g_per_ml": ing.density_g_per_ml,
+            # Third instance of the dropped-field bug this dict is known for:
+            # set by the resolution pipeline, never serialized.
+            "resolved_at": ing.resolved_at,
         }
         for ing in recipe.ingredients
     ]

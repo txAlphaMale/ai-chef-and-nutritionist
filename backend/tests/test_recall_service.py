@@ -10,9 +10,10 @@ service.py, tavily_client.py)."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from app.models import InventoryItem, RecallAlert, RecallCheckState
+from app.models.base import utc_now
 from app.services import recall_service as rs
 
 
@@ -240,7 +241,7 @@ def test_check_inventory_for_recalls_does_not_duplicate_existing_alert(monkeypat
 def test_check_inventory_for_recalls_throttled_without_force(monkeypatch, db_session):
     db_session.add(InventoryItem(name="Beef", category="freezer"))
     db_session.commit()
-    state = RecallCheckState(id=1, last_checked_at=datetime.utcnow(), last_check_item_count=1)
+    state = RecallCheckState(id=1, last_checked_at=utc_now(), last_check_item_count=1)
     db_session.add(state)
     db_session.commit()
 
@@ -260,7 +261,7 @@ def test_check_inventory_for_recalls_throttled_without_force(monkeypatch, db_ses
 def test_check_inventory_for_recalls_force_bypasses_throttle(monkeypatch, db_session):
     db_session.add(InventoryItem(name="Beef", category="freezer"))
     db_session.commit()
-    db_session.add(RecallCheckState(id=1, last_checked_at=datetime.utcnow(), last_check_item_count=1))
+    db_session.add(RecallCheckState(id=1, last_checked_at=utc_now(), last_check_item_count=1))
     db_session.commit()
 
     monkeypatch.setattr(rs, "check_item_against_recalls", lambda db, name: [])
@@ -271,7 +272,7 @@ def test_check_inventory_for_recalls_force_bypasses_throttle(monkeypatch, db_ses
 def test_check_inventory_for_recalls_old_state_is_due_again(monkeypatch, db_session):
     db_session.add(InventoryItem(name="Beef", category="freezer"))
     db_session.commit()
-    stale = datetime.utcnow() - timedelta(hours=rs.RECALL_CHECK_INTERVAL_HOURS + 1)
+    stale = utc_now() - timedelta(hours=rs.RECALL_CHECK_INTERVAL_HOURS + 1)
     db_session.add(RecallCheckState(id=1, last_checked_at=stale, last_check_item_count=1))
     db_session.commit()
 
@@ -288,7 +289,7 @@ def test_is_check_due_true_when_never_checked(db_session):
 
 
 def test_is_check_due_false_right_after_a_check(db_session):
-    db_session.add(RecallCheckState(id=1, last_checked_at=datetime.utcnow(), last_check_item_count=0))
+    db_session.add(RecallCheckState(id=1, last_checked_at=utc_now(), last_check_item_count=0))
     db_session.commit()
     assert rs.is_check_due(db_session) is False
 

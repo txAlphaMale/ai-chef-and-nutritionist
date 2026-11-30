@@ -78,6 +78,10 @@ class RecipeIngredientRead(RecipeIngredientBase):
     fdc_id: int | None = None
     off_barcode: str | None = None
     nutrition_per_100g: dict | None = None
+    # When the resolution pipeline last looked this ingredient up (None =
+    # never attempted). Read-only; lets a UI or a re-fetch pass tell a stale
+    # match from a fresh one.
+    resolved_at: datetime | None = None
     # Backlog B10.5 -- True when a requested `unit_system` (metric/
     # imperial/weight) could NOT be honored for this specific ingredient
     # (only possible for weight mode on a volume-quantity ingredient with

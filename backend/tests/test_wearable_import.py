@@ -119,3 +119,21 @@ def test_parse_wearable_ai_response_drops_entries_with_neither_field():
 def test_parse_wearable_ai_response_handles_garbage_input():
     assert health_service.parse_wearable_ai_response("not json at all") == []
     assert health_service.parse_wearable_ai_response("") == []
+
+
+def test_wearable_extraction_is_schema_constrained(db_session, monkeypatch):
+    """Was the last health extraction path relying on the bracket-scanning
+    fallback as its primary parser; it must now pass a bounded JSON Schema."""
+    from app.services import ollama_client
+
+    seen = {}
+
+    def fake_chat_json(db, messages, schema, **kwargs):
+        seen["schema"] = schema
+        seen["kwargs"] = kwargs
+        return '{"entries": [{"entry_date": "2026-01-02", "weight_kg": 80.5, "steps": 4000}]}'
+
+    monkeypatch.setattr(ollama_client, "chat_json", fake_chat_json)
+    raw = health_service.run_wearable_extraction(db_session, "date,weight\n2026-01-02,80.5")
+    assert seen["schema"]["properties"]["entries"]["maxItems"] == 90
+    assert health_service.parse_wearable_ai_response(raw)[0]["steps"] == 4000
