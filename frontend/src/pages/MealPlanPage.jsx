@@ -208,6 +208,9 @@ export default function MealPlanPage() {
     e.preventDefault();
     setExternalError(null);
     setImportWarnings([]);
+    // A failed paste must not leave the previous paste's review card on screen,
+    // where it would look like this paste produced a plan.
+    setPreview(null);
     setExternalBusy(true);
     try {
       const result = await api.post("/meal-plans/import-external", {
@@ -217,7 +220,8 @@ export default function MealPlanPage() {
       setPreview(previewFromResult(result));
       setImportWarnings(result.import_warnings || []);
     } catch (err) {
-      setExternalError(err.message);
+      // The server's own sentence, without the leading status code.
+      setExternalError(typeof err.detail === "string" ? err.detail : err.message);
     } finally {
       setExternalBusy(false);
     }
@@ -478,7 +482,10 @@ export default function MealPlanPage() {
                   onChange={(e) => setExternalText(e.target.value)}
                 />
               </label>
-              <p className="hint">Imports into the week starting {weekStartDate} (set above in the generate form).</p>
+              <p className="hint">
+                If the reply names a <code>week_start</code> that week is used; otherwise the week starting{" "}
+                {weekStartDate} (set above in the generate form).
+              </p>
               <div className="form-actions">
                 <button className="btn btn-primary" type="submit" disabled={externalBusy || externalText.trim().length < 2}>
                   {externalBusy ? "Reading..." : "Preview import"}

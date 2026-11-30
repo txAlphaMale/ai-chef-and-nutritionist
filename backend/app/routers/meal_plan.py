@@ -11,6 +11,8 @@ swallow it.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
@@ -348,13 +350,27 @@ def import_external_plan(payload: ExternalPlanImportRequest, db: Session = Depen
     confirm apply. A plan with no week_start needs `week_start_date`."""
     try:
         entries, week_start, warnings = external_plan_service.parse_external_plan(
-            db, payload.text, payload.week_start_date
+            db, payload.text, None
         )
     except external_plan_service.ImportFormatError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    week_start = payload.week_start_date or week_start
+    # The reply's own week wins (it is the week the assistant planned); the form's
+    # date is only the fallback. Say so when they disagree, and snap to a Monday
+    # because the entries' days are offsets from the week start.
+    form_week = payload.week_start_date
+    if week_start is None:
+        week_start = form_week
+    elif form_week is not None and form_week != week_start:
+        warnings.append(
+            f"The reply is for the week of {week_start.isoformat()}; the form says {form_week.isoformat()}. "
+            "The reply's week was used."
+        )
     if week_start is None:
         raise HTTPException(status_code=400, detail="The plan has no week_start; choose the week to import it into.")
+    if week_start.weekday() != 0:
+        monday = week_start - timedelta(days=week_start.weekday())
+        warnings.append(f"{week_start.isoformat()} is not a Monday; the plan was placed in the week starting {monday.isoformat()}.")
+        week_start = monday
     entries = meal_plan_service.attach_restriction_warnings(db, entries)
     household = meal_plan_service.get_household_preferences(db)
     plan = MealPlanCreate(

@@ -991,7 +991,7 @@ export const WIKI_ENTRIES = [
             "rules), each person's eating targets, what is in the pantry and expiring, this week's plan, and the exact " +
             "reply format. Paste it into the assistant as your first message.",
           "Ask the assistant for a week's plan. It has been told to answer with one JSON block Chef can read.",
-          "Paste the reply into the box and press **Preview import**. You get the same review screen as a " +
+          "Paste the reply into the box and press **Preview import** (the week the reply names is used; if it names none, the week set in the generate form). You get the same review screen as a " +
             "generated plan; nothing is saved until you confirm.",
         ],
       },

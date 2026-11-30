@@ -192,3 +192,19 @@ def test_imported_preview_confirms_through_the_normal_create_endpoint(db_session
     assert entry.recipe_id is not None and "Per person -- Michelle: extra greens" in entry.notes
     recipe = db_session.get(Recipe, entry.recipe_id)
     assert recipe.title == "Crispy thighs" and recipe.source == "ai_generated"
+
+
+def test_replys_own_week_wins_over_the_form_and_a_disagreement_is_reported(db_session):
+    text = _plan([{"day": "Mon", "meal": "dinner", "title": "x"}])  # week_start 2026-12-07
+    out = mp_router.import_external_plan(
+        ExternalPlanImportRequest(text=text, week_start_date=date(2026, 11, 30)), db_session
+    )
+    assert out.plan.week_start_date == date(2026, 12, 7)
+    assert any("The reply's week was used" in w for w in out.import_warnings)
+
+
+def test_a_non_monday_week_start_is_snapped_to_its_monday(db_session):
+    text = json.dumps({"week_start": "2026-12-09", "entries": [{"day": "Mon", "meal": "dinner", "title": "x"}]})
+    out = mp_router.import_external_plan(ExternalPlanImportRequest(text=text), db_session)
+    assert out.plan.week_start_date == date(2026, 12, 7)
+    assert any("not a Monday" in w for w in out.import_warnings)

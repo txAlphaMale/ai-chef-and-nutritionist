@@ -121,7 +121,7 @@ def parse_external_plan(db: Session, text: str, week_start: date | None = None) 
     if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
         raise ImportFormatError(
             "Could not find a plan in that text. Paste the JSON the other assistant returned "
-            "(it should contain an \"entries\" list); use \"Copy the prompt\" to get the exact format."
+            "(it should contain an \"entries\" list); use \"Copy household brief\" to get the exact format."
         )
     raw_entries = data["entries"][:MAX_ENTRIES]
     warnings: list[str] = []
