@@ -242,3 +242,18 @@ def test_fasting_detection_prefers_not_fasting():
     assert lab.report_fasting("FASTING: NO\nFASTING:NO") == 0
     assert lab.report_fasting("Fasting: Yes") == 1
     assert lab.report_fasting("nothing here") is None
+
+
+def test_windows_line_endings_do_not_separate_a_label_from_its_value_and_unit():
+    """CRLF text (a Windows paste or file) once became a blank line after every
+    line, so "LDL / 3.1 / <2.6 / mmol/L" lost its unit and the value was refused."""
+    text = (FIX / "mychart_style.txt").read_text().replace("\n", "\r\n")
+    e = lab.build_entry(lab.parse_lab_lines(text), "2026-01-09")
+    assert e["ldl_mg_dl"] == pytest.approx(119.9, abs=0.1)
+    assert e["triglycerides_mg_dl"] == pytest.approx(106.3, abs=0.1)
+
+
+def test_blank_lines_between_value_range_and_unit_are_spacing():
+    text = "LDL Cholesterol\n\n3.1\n\n<2.6\n\nmmol/L\n\nTriglycerides\n\n1.2\n\nmmol/L\n"
+    e = lab.build_entry(lab.parse_lab_lines(text), "2026-01-09")
+    assert e["ldl_mg_dl"] == pytest.approx(119.9, abs=0.1) and e["triglycerides_mg_dl"] == pytest.approx(106.3, abs=0.1)

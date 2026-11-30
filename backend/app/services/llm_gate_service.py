@@ -106,12 +106,14 @@ def get_status(db: Session) -> dict:
     return summarize_queue(raw)
 
 
-def _show(base: str, name: str) -> tuple[list[str], dict]:
+def _show(base: str, name: str) -> tuple[list[str], dict, bool]:
+    """(capabilities, details, ok). /api/show goes through the gateway queue, so it
+    can time out while another app is generating; ok=False says so."""
     try:
         r = httpx.post(f"{base}/api/show", json={"model": name}, timeout=_SHOW_TIMEOUT).json()
-        return list(r.get("capabilities") or []), r.get("details") or {}
+        return list(r.get("capabilities") or []), r.get("details") or {}, True
     except Exception:
-        return [], {}
+        return [], {}, False
 
 
 def list_models(db: Session, force: bool = False) -> dict:
@@ -128,8 +130,9 @@ def list_models(db: Session, force: bool = False) -> dict:
     by_name = {m.get("name") or m.get("model"): m for m in tags}
     with ThreadPoolExecutor(max_workers=4) as pool:
         shown = list(pool.map(lambda n: _show(base, n), names))
+    complete = all(ok for _c, _d, ok in shown)
     rows = []
-    for name, (caps, det) in zip(names, shown, strict=True):
+    for name, (caps, det, _ok) in zip(names, shown, strict=True):
         m = by_name[name]
         det = det or m.get("details") or {}
         rows.append(
@@ -142,7 +145,9 @@ def list_models(db: Session, force: bool = False) -> dict:
             }
         )
     rows.sort(key=lambda r: r["name"])
-    _models_cache.update(key=base, at=now, rows=rows)
+    # A list built while capability lookups failed is not worth keeping for 30 s:
+    # back-date it so the next request retries after a few seconds.
+    _models_cache.update(key=base, at=now if complete else now - _MODELS_TTL_SECONDS + 5, rows=rows)
     return {"available": True, "models": rows}
 
 
@@ -161,6 +166,15 @@ MODEL_SETTING_NEEDS = {
 # transcribed text; offering one as the chat model is a trap. (They are
 # still offered for the vision setting.)
 _OCR_MARKERS = ("ocr",)
+# Names that identify an embedding model when its capabilities could not be read.
+_EMBED_MARKERS = ("embed", "bge-", "minilm", "e5-", "gte-", "arctic-embed", "snowflake")
+
+
+def _is_embedding(m: dict) -> bool:
+    caps = m.get("capabilities") or []
+    if caps:
+        return "embedding" in caps
+    return any(t in m["name"].lower() for t in _EMBED_MARKERS)
 
 
 def model_options_for(key: str, models: list[dict]) -> list[str]:
@@ -169,12 +183,16 @@ def model_options_for(key: str, models: list[dict]) -> list[str]:
         return []
     keep = []
     for m in models:
+        caps = m.get("capabilities") or []
+        if need == "embedding":
+            if _is_embedding(m):
+                keep.append(m["name"])
+            continue
+        if _is_embedding(m):
+            continue  # an embedding model cannot chat or read images
         if need == "completion" and any(t in m["name"].lower() for t in _OCR_MARKERS):
             continue
-        caps = m.get("capabilities") or []
-        is_embed = "embedding" in caps
+        # Unknown capabilities (lookup timed out): keep rather than hide a working model.
         if not caps or need in caps:
-            if need == "completion" and is_embed:
-                continue
             keep.append(m["name"])
-    return keep or [m["name"] for m in models]
+    return keep or [m["name"] for m in models if need != "embedding" and not _is_embedding(m)]

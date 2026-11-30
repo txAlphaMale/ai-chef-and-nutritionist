@@ -65,3 +65,13 @@ def test_ocr_only_models_are_not_offered_as_chat_models_but_are_for_vision():
     models = [*MODELS, {"name": "glm-ocr:latest", "capabilities": ["completion", "vision", "tools"]}]
     assert "glm-ocr:latest" not in g.model_options_for("ollama_chat_model", models)
     assert "glm-ocr:latest" in g.model_options_for("ollama_vision_model", models)
+
+
+def test_unknown_capabilities_still_keep_embedding_models_out_of_chat_lists():
+    """When /api/show timed out behind a busy gateway every model has empty
+    capabilities; the name must still keep bge-m3 out of chat/vision and
+    keep chat models out of the embedding list."""
+    unknown = [{"name": "bge-m3:latest", "capabilities": []}, {"name": "qwen3.5:9b", "capabilities": []}]
+    assert g.model_options_for("ollama_chat_model", unknown) == ["qwen3.5:9b"]
+    assert g.model_options_for("ollama_vision_model", unknown) == ["qwen3.5:9b"]
+    assert g.model_options_for("ollama_embed_model", unknown) == ["bge-m3:latest"]

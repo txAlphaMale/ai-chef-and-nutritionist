@@ -526,7 +526,10 @@ def parse_lab_lines(text: str) -> list[LabResult]:
     """Every recognised analyte row in `text`. Handles label-then-value on
     one line, delimiter-separated rows (CSV/TSV/pipe tables), and portals
     that put the value on the line BELOW the label."""
-    lines = [ln.rstrip() for ln in (text or "").replace("\r", "\n").split("\n")]
+    # CRLF must collapse to ONE newline: turning each "\r" and "\n" into its own break
+    # doubles every line (a blank line after each), which separates a label from the
+    # value and unit beneath it. Found when a Windows-origin paste lost LDL and TG.
+    lines = [ln.rstrip() for ln in (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")]
     out: list[LabResult] = []
     i = 0
     while i < len(lines):
@@ -571,16 +574,21 @@ def parse_lab_lines(text: str) -> list[LabResult]:
         # label alone on a line, value on one of the next two lines
         label_only = line.strip(" :")
         if match_label(label_only) and not re.search(r"\d", label_only.replace("A1c", "").replace("a1c", "").replace("(a)", "")):
-            for look in (i, i + 1):
-                if look >= len(lines):
-                    break
+            # Up to two lines below the label, ignoring blank lines between them.
+            candidates = [k for k in range(i, min(i + 4, len(lines))) if lines[k].strip()][:2]
+            for look in candidates:
                 nxt = lines[look].strip()
                 if _QUAL_VALUE_RE.match(nxt) or (match_label(label_only) == "bp" and _BP_VALUE_RE.search(nxt)):
                     # The unit/range often sit on the lines below the value.
                     extra, end = [], look + 1
                     while end < len(lines) and len(extra) < 3:
                         cand = lines[end].strip()
-                        if not cand or match_label(cand.strip(" :")):
+                        if not cand:
+                            end += 1  # a blank line between value, range and unit is just spacing
+                            if end - look > 6:
+                                break
+                            continue
+                        if match_label(cand.strip(" :")):
                             break
                         if re.search(r"[A-Za-z]", cand) and not (_UNIT_RE.fullmatch(cand) or _FLAG_RE.match(cand)):
                             break
