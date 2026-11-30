@@ -141,6 +141,12 @@ export default function HealthPage({ initialTab = null } = {}) {
   const [wearableConfirming, setWearableConfirming] = useState(false);
   const wearableImporting = wearableJob.busy;
 
+  // True when the household data failed to load (network blip, server restarting).
+  // The page must say so and offer a retry -- showing "no household members yet"
+  // would be a false statement about the data, not a loading state.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempts, setLoadAttempts] = useState(0);
+
   async function refresh() {
     setLoading(true);
     setError(null);
@@ -170,8 +176,12 @@ export default function HealthPage({ initialTab = null } = {}) {
       if (memberList.length > 0 && selectedMemberId === null) {
         setSelectedMemberId(memberList[0].id);
       }
+      setLoadFailed(false);
+      setLoadAttempts(0);
     } catch (e) {
       setError(e.message);
+      setLoadFailed(true);
+      setLoadAttempts((n) => n + 1);
     } finally {
       setLoading(false);
     }
@@ -181,6 +191,15 @@ export default function HealthPage({ initialTab = null } = {}) {
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // A server that is restarting answers in a few seconds: retry quietly a few
+  // times before leaving the failure on screen for the person to retry by hand.
+  useEffect(() => {
+    if (!loadFailed || loadAttempts >= 4) return undefined;
+    const timer = setTimeout(refresh, 2500 * loadAttempts);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadFailed, loadAttempts]);
 
   async function refreshMemberData(memberId) {
     if (!memberId) {
@@ -620,7 +639,19 @@ export default function HealthPage({ initialTab = null } = {}) {
         </>
       )}
 
-      {tab === "household" && (
+      {tab === "household" && loadFailed && (
+        <div className="card">
+          <h3>Household</h3>
+          <p className="error-text">
+            Could not load your household data{loadAttempts < 4 ? " -- retrying..." : ""}. Your members and
+            preferences have not been lost; this page just could not reach the server.
+          </p>
+          <button type="button" className="btn btn-secondary" onClick={refresh} disabled={loading}>
+            {loading ? "Retrying..." : "Retry now"}
+          </button>
+        </div>
+      )}
+      {tab === "household" && !loadFailed && (
         <>
       <div className="card">
         <h3>
@@ -936,7 +967,11 @@ export default function HealthPage({ initialTab = null } = {}) {
         <>
           {!selectedMember && (
             <div className="card">
-              <p className="hint">Add a household member first (Household tab) to log and chart their results.</p>
+              <p className="hint">
+                {loadFailed
+                  ? "Household data could not be loaded yet -- see the Household tab to retry."
+                  : "Add a household member first (Household tab) to log and chart their results."}
+              </p>
             </div>
           )}
       {members.length > 1 && (
