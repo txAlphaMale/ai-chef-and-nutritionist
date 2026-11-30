@@ -68,6 +68,12 @@ const SUBJECTS = [
   { name: "MealPlanPage", path: "/meal-plan", element: <MealPlanPage /> },
   { name: "DiningPage", path: "/dining", element: <DiningPage /> },
   { name: "HealthPage", path: "/health", element: <HealthPage /> },
+  // Every sub-tab, so a render-time crash in a tab nobody opens by default still fails the probe.
+  ...["metrics", "import", "household", "knowledge"].map((tab) => ({
+    name: `HealthPage[${tab}]`,
+    path: "/health",
+    element: <HealthPage initialTab={tab} />,
+  })),
   { name: "SettingsPage", path: "/settings", element: <SettingsPage /> },
   { name: "WikiPage", path: "/wiki", element: <WikiPage /> },
 

@@ -494,6 +494,7 @@ Free-text "ask a 9B model for JSON and do the unit math" was replaced:
 - **Dedup:** import preview confirms through `POST /api/health/metrics/import-row`
   (`health_service.merge_import_row`): created / merged (blanks only) / duplicate / 409 conflict
   (nothing written). Manual `POST /metrics` is unchanged.
+- **Health page is sub-tabs** (Overview / Log & trends / Import results / Household / Knowledge files, remembered in localStorage `chefHealthTab`; `npm run ssr-probe` renders each). The import preview is a wrapping card per row, not a table.
 - **Overview:** `GET /api/health/overview` -> `ResultsOverview.jsx` (metric rows x member columns,
   latest value + its own entry date, N/A for gaps).
 - Not built: manual-entry inputs for the new metrics (import and API only), per-person access

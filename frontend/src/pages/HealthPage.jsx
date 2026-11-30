@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import KnowledgeFilesPanel from "../components/KnowledgeFilesPanel";
 import TrendChart from "../components/TrendChart";
@@ -8,6 +8,16 @@ import { formatDate, todayIso } from "../utils/datetime";
 import { kgToLbs, lbsToKg } from "../utils/units";
 import { EXTRA_LAB_FIELDS } from "../utils/healthFields";
 import ResultsOverview from "../components/ResultsOverview";
+
+// Health is long, so it is split into sub-tabs (same look as Settings).
+const HEALTH_TABS = [
+  { key: "overview", label: "Overview" },
+  { key: "metrics", label: "Log & trends" },
+  { key: "import", label: "Import results" },
+  { key: "household", label: "Household" },
+  { key: "knowledge", label: "Knowledge files" },
+];
+const HEALTH_TAB_STORAGE_KEY = "chefHealthTab";
 
 
 
@@ -37,7 +47,7 @@ const emptyMetricForm = {
   notes: "",
 };
 
-export default function HealthPage() {
+export default function HealthPage({ initialTab = null } = {}) {
   // Only the setter is used -- the value is read through prefsForm below.
   const [, setPreferences] = useState(null);
   const [prefsForm, setPrefsForm] = useState(null);
@@ -55,6 +65,23 @@ export default function HealthPage() {
 
   const [members, setMembers] = useState([]);
   const [selectedMemberId, setSelectedMemberId] = useState(null);
+  const [tab, setTab] = useState(() => {
+    if (initialTab && HEALTH_TABS.some((t) => t.key === initialTab)) return initialTab;
+    try {
+      const saved = localStorage.getItem(HEALTH_TAB_STORAGE_KEY);
+      return HEALTH_TABS.some((t) => t.key === saved) ? saved : "overview";
+    } catch {
+      return "overview";
+    }
+  });
+  function selectTab(key) {
+    setTab(key);
+    try {
+      localStorage.setItem(HEALTH_TAB_STORAGE_KEY, key);
+    } catch {
+      // Private mode: the tab just will not be remembered.
+    }
+  }
   const [showMemberForm, setShowMemberForm] = useState(false);
   const [memberForm, setMemberForm] = useState(emptyMemberForm);
   // null = the form is adding; an id = it is editing that member.
@@ -74,7 +101,7 @@ export default function HealthPage() {
   // confirmed individually (or all at once) through the existing
   // POST /health/metrics endpoint below, so BMI computation/validation
   // stays on the one real code path.
-  const [showBloodworkImport, setShowBloodworkImport] = useState(false);
+  const [showBloodworkImport] = useState(true); // always open: it lives in its own Import tab
   const [bloodworkFile, setBloodworkFile] = useState(null);
   const [bloodworkText, setBloodworkText] = useState("");
   const bloodworkJob = useBackgroundJob("chef.job.bloodwork_import");
@@ -96,7 +123,7 @@ export default function HealthPage() {
   // export, a Withings CSV, etc.) goes through the same AI-extraction
   // pipeline bloodwork import uses -- see health_service.py's module
   // comment for why Health Connect has no dedicated parser here.
-  const [showWearableImport, setShowWearableImport] = useState(false);
+  const [showWearableImport] = useState(true);
   const [wearableFile, setWearableFile] = useState(null);
   const wearableJob = useBackgroundJob("chef.job.wearable_import");
   const [wearableEnqueueError, setWearableEnqueueError] = useState(null);
@@ -554,6 +581,30 @@ export default function HealthPage() {
     <div>
       {error && <p className="error-text">{error}</p>}
 
+      <div className="settings-tabbar" role="tablist" data-tour="health-tabs">
+        {HEALTH_TABS.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.key}
+            className={`settings-tab${tab === t.key ? " active" : ""}`}
+            onClick={() => selectTab(t.key)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "overview" && (
+        <>
+      <ResultsOverview refreshKey={overviewVersion} />
+
+        </>
+      )}
+
+      {tab === "household" && (
+        <>
       <div className="card">
         <h3>
           Household preferences
@@ -804,8 +855,28 @@ export default function HealthPage() {
         )}
       </div>
 
-      <ResultsOverview refreshKey={overviewVersion} />
+        </>
+      )}
 
+      {tab === "metrics" && (
+        <>
+          {!selectedMember && (
+            <div className="card">
+              <p className="hint">Add a household member first (Household tab) to log and chart their results.</p>
+            </div>
+          )}
+      {members.length > 1 && (
+        <label className="health-member-picker">
+          Showing
+          <select value={selectedMemberId ?? ""} onChange={(e) => setSelectedMemberId(Number(e.target.value))}>
+            {members.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {selectedMember && (
         <div className="card">
           <h3>{selectedMember.name}'s health metrics</h3>
@@ -975,9 +1046,77 @@ export default function HealthPage() {
             </div>
           </form>
 
-          <button type="button" className="btn-link" onClick={() => setShowBloodworkImport((v) => !v)}>
-            {showBloodworkImport ? "Hide" : "Show"} bloodwork import
-          </button>
+          {metrics.length > 0 && (
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Weight</th>
+                  <th>Steps</th>
+                  <th>BMI</th>
+                  <th>LDL / HDL</th>
+                  <th>ApoB</th>
+                  <th>Lp(a)</th>
+                  <th>HbA1c</th>
+                  <th>Waist</th>
+                  <th>BP</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {metrics.map((m) => (
+                  <tr key={m.id}>
+                    <td>{formatDate(m.entry_date)}</td>
+                    <td>{m.weight_kg != null ? `${kgToLbs(m.weight_kg)} lbs` : "—"}</td>
+                    <td>{m.steps != null ? m.steps.toLocaleString() : "—"}</td>
+                    <td>{m.bmi ?? "—"}</td>
+                    <td>
+                      {m.ldl_mg_dl ?? "—"} / {m.hdl_mg_dl ?? "—"}
+                    </td>
+                    <td>{m.apob_mg_dl ?? "—"}</td>
+                    <td>
+                      {/* The unit is shown WITH the value, always. mg/dL and
+                          nmol/L are not reliably interconvertible, so a bare
+                          number here would be ambiguous by roughly 2.5x. */}
+                      {m.lpa_value != null
+                        ? `${m.lpa_value} ${m.lpa_unit === "nmol_l" ? "nmol/L" : "mg/dL"}`
+                        : "—"}
+                    </td>
+                    <td>{m.hba1c_percent != null ? `${m.hba1c_percent}%` : "—"}</td>
+                    <td>
+                      {m.waist_cm != null ? `${m.waist_cm}cm` : "—"}
+                      {waistToHeight(m.waist_cm) && (
+                        <div className="hint">W/H {waistToHeight(m.waist_cm)}</div>
+                      )}
+                    </td>
+                    <td>
+                      {m.blood_pressure_systolic && m.blood_pressure_diastolic
+                        ? `${m.blood_pressure_systolic}/${m.blood_pressure_diastolic}`
+                        : "—"}
+                    </td>
+                    <td>
+                      <button className="btn-link btn-link-danger" onClick={() => handleDeleteMetric(m.id)}>
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
+        </>
+      )}
+
+      {tab === "import" && (
+        <>
+      <div className="card">
+        <h3>Import results</h3>
+        <p className="hint">
+          Bring in lab reports and health-app exports. Every import is a preview you review before anything is saved.
+        </p>
           {showBloodworkImport && (
             <div className="bloodwork-import">
               <p className="hint">
@@ -1025,153 +1164,129 @@ export default function HealthPage() {
               )}
               {bloodworkPreview.length > 0 && (
                 <>
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Member</th>
-                        <th>Date</th>
-                        <th>Weight (lbs)</th>
-                        <th>LDL</th>
-                        <th>HDL</th>
-                        <th>Total chol.</th>
-                        <th>Trig.</th>
-                        <th>BP</th>
-                        <th>Glucose</th>
-                        <th>ApoB</th>
-                        <th>Lp(a)</th>
-                        <th>HbA1c %</th>
-                        <th>Waist (cm)</th>
-                        <th></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {bloodworkPreview.map((row) => (
-                        <Fragment key={row._key}>
-                        <tr>
-                          <td data-label="Member">
-                            <select
-                              value={row.member_id}
-                              onChange={(e) => updateBloodworkRow(row._key, "member_id", e.target.value)}
-                            >
-                              <option value="">-- choose --</option>
-                              {members.map((m) => (
-                                <option key={m.id} value={m.id}>
-                                  {m.name}
-                                </option>
+                  <div className="bloodwork-cards">
+                    {bloodworkPreview.map((row) => {
+                      const set = (key, value) => updateBloodworkRow(row._key, key, value);
+                      const num = (label, key, step = "any") => (
+                        <label className="bloodwork-field" key={key}>
+                          {label}
+                          <input type="number" step={step} value={row[key]} onChange={(e) => set(key, e.target.value)} />
+                        </label>
+                      );
+                      const shownExtras = EXTRA_LAB_FIELDS.filter((f) => row.extras?.[f.key] !== "" && row.extras?.[f.key] != null);
+                      return (
+                        <div className="bloodwork-card" key={row._key}>
+                          <div className="bloodwork-card-head">
+                            <label className="bloodwork-field">
+                              Member
+                              <select value={row.member_id} onChange={(e) => set("member_id", e.target.value)}>
+                                <option value="">-- choose --</option>
+                                {members.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className="bloodwork-field">
+                              Date
+                              <input type="date" value={row.entry_date} onChange={(e) => set("entry_date", e.target.value)} />
+                            </label>
+                            {row.fasting === 0 && <span className="bloodwork-tag">Non-fasting</span>}
+                            {row.fasting === 1 && <span className="bloodwork-tag">Fasting</span>}
+                          </div>
+                          <div className="bloodwork-grid">
+                            {num("Weight (lbs)", "weight_lbs")}
+                            {num("LDL (mg/dL)", "ldl_mg_dl")}
+                            {num("HDL (mg/dL)", "hdl_mg_dl")}
+                            {num("Total chol. (mg/dL)", "total_cholesterol_mg_dl")}
+                            {num("Triglycerides (mg/dL)", "triglycerides_mg_dl")}
+                            {num("Glucose (mg/dL)", "blood_glucose_mg_dl")}
+                            {num("ApoB (mg/dL)", "apob_mg_dl")}
+                            {num("HbA1c (%)", "hba1c_percent")}
+                            {num("Waist (cm)", "waist_cm")}
+                            <div className="bloodwork-field">
+                              Blood pressure
+                              <span className="bloodwork-bp">
+                                <input
+                                  type="number"
+                                  placeholder="sys"
+                                  aria-label="Systolic"
+                                  value={row.blood_pressure_systolic}
+                                  onChange={(e) => set("blood_pressure_systolic", e.target.value)}
+                                />
+                                /
+                                <input
+                                  type="number"
+                                  placeholder="dia"
+                                  aria-label="Diastolic"
+                                  value={row.blood_pressure_diastolic}
+                                  onChange={(e) => set("blood_pressure_diastolic", e.target.value)}
+                                />
+                              </span>
+                            </div>
+                            <div className="bloodwork-field">
+                              Lp(a)
+                              <span className="bloodwork-bp">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  aria-label="Lp(a) value"
+                                  value={row.lpa_value}
+                                  onChange={(e) => set("lpa_value", e.target.value)}
+                                />
+                                <select
+                                  value={row.lpa_unit}
+                                  aria-label="Lp(a) unit"
+                                  onChange={(e) => set("lpa_unit", e.target.value)}
+                                >
+                                  <option value="">unit?</option>
+                                  <option value="mg_dl">mg/dL</option>
+                                  <option value="nmol_l">nmol/L</option>
+                                </select>
+                              </span>
+                            </div>
+                            {shownExtras.map((f) => (
+                              <label className="bloodwork-field" key={f.key}>
+                                {f.label} ({f.unit})
+                                <input
+                                  type="number"
+                                  step="any"
+                                  value={row.extras[f.key]}
+                                  onChange={(e) =>
+                                    setBloodworkPreview((rows) =>
+                                      rows.map((r) =>
+                                        r._key === row._key ? { ...r, extras: { ...r.extras, [f.key]: e.target.value } } : r
+                                      )
+                                    )
+                                  }
+                                />
+                              </label>
+                            ))}
+                          </div>
+                          {Object.keys(row.provenance).length > 0 && (
+                            <div className="bloodwork-prov-list">
+                              {Object.entries(row.provenance).map(([field, pv]) => (
+                                <span key={field} className="bloodwork-prov">
+                                  {pv.label} {pv.raw_value}
+                                  {pv.unit ? ` ${pv.unit}` : ""}
+                                  {pv.converted ? " (converted)" : ""}
+                                  {pv.flag ? ` [${pv.flag}]` : ""}
+                                  {pv.verified === false ? " ⚠ not in text" : ""}
+                                  {pv.verified === null ? " 📷 from photo" : ""}
+                                </span>
                               ))}
-                            </select>
-                          </td>
-                          <td data-label="Date">
-                            <input
-                              type="date"
-                              value={row.entry_date}
-                              onChange={(e) => updateBloodworkRow(row._key, "entry_date", e.target.value)}
-                            />
-                          </td>
-                          <td data-label="Weight (lbs)">
-                            <input
-                              type="number"
-                              step="any"
-                              value={row.weight_lbs}
-                              onChange={(e) => updateBloodworkRow(row._key, "weight_lbs", e.target.value)}
-                            />
-                          </td>
-                          <td data-label="LDL">
-                            <input
-                              type="number"
-                              value={row.ldl_mg_dl}
-                              onChange={(e) => updateBloodworkRow(row._key, "ldl_mg_dl", e.target.value)}
-                            />
-                          </td>
-                          <td data-label="HDL">
-                            <input
-                              type="number"
-                              value={row.hdl_mg_dl}
-                              onChange={(e) => updateBloodworkRow(row._key, "hdl_mg_dl", e.target.value)}
-                            />
-                          </td>
-                          <td data-label="Total cholesterol">
-                            <input
-                              type="number"
-                              value={row.total_cholesterol_mg_dl}
-                              onChange={(e) => updateBloodworkRow(row._key, "total_cholesterol_mg_dl", e.target.value)}
-                            />
-                          </td>
-                          <td data-label="Triglycerides">
-                            <input
-                              type="number"
-                              value={row.triglycerides_mg_dl}
-                              onChange={(e) => updateBloodworkRow(row._key, "triglycerides_mg_dl", e.target.value)}
-                            />
-                          </td>
-                          <td data-label="Blood pressure">
-                            <input
-                              type="number"
-                              placeholder="sys"
-                              value={row.blood_pressure_systolic}
-                              onChange={(e) => updateBloodworkRow(row._key, "blood_pressure_systolic", e.target.value)}
-                              className="input-measure"
-                            />
-                            /
-                            <input
-                              type="number"
-                              placeholder="dia"
-                              value={row.blood_pressure_diastolic}
-                              onChange={(e) => updateBloodworkRow(row._key, "blood_pressure_diastolic", e.target.value)}
-                              className="input-measure"
-                            />
-                          </td>
-                          <td data-label="Glucose">
-                            <input
-                              type="number"
-                              value={row.blood_glucose_mg_dl}
-                              onChange={(e) => updateBloodworkRow(row._key, "blood_glucose_mg_dl", e.target.value)}
-                            />
-                          </td>
-                          <td data-label="ApoB">
-                            <input
-                              type="number"
-                              value={row.apob_mg_dl}
-                              onChange={(e) => updateBloodworkRow(row._key, "apob_mg_dl", e.target.value)}
-                            />
-                          </td>
-                          <td data-label="Lp(a)">
-                            <input
-                              type="number"
-                              step="any"
-                              value={row.lpa_value}
-                              onChange={(e) => updateBloodworkRow(row._key, "lpa_value", e.target.value)}
-                            />
-                            <select
-                              value={row.lpa_unit}
-                              aria-label="Lp(a) unit"
-                              onChange={(e) => updateBloodworkRow(row._key, "lpa_unit", e.target.value)}
-                            >
-                              <option value="">unit?</option>
-                              <option value="mg_dl">mg/dL</option>
-                              <option value="nmol_l">nmol/L</option>
-                            </select>
-                          </td>
-                          <td data-label="HbA1c">
-                            <input
-                              type="number"
-                              step="any"
-                              value={row.hba1c_percent}
-                              onChange={(e) => updateBloodworkRow(row._key, "hba1c_percent", e.target.value)}
-                            />
-                          </td>
-                          <td data-label="Waist">
-                            <input
-                              type="number"
-                              step="any"
-                              value={row.waist_cm}
-                              onChange={(e) => updateBloodworkRow(row._key, "waist_cm", e.target.value)}
-                            />
-                          </td>
-                          <td>
+                            </div>
+                          )}
+                          {row.warnings.map((w) => (
+                            <p key={w} className="hint bloodwork-warning">
+                              ⚠ {w}
+                            </p>
+                          ))}
+                          <div className="form-actions">
                             <button
                               type="button"
-                              className="btn-link"
+                              className="btn btn-primary btn-sm"
                               disabled={bloodworkConfirming}
                               onClick={() => confirmBloodworkRow(row)}
                             >
@@ -1185,60 +1300,11 @@ export default function HealthPage() {
                             >
                               Discard
                             </button>
-                          </td>
-                        </tr>
-                        {(row.warnings.length > 0 ||
-                          Object.keys(row.provenance).length > 0 ||
-                          EXTRA_LAB_FIELDS.some((f) => row.extras?.[f.key] !== "" && row.extras?.[f.key] != null)) && (
-                          <tr className="bloodwork-notes-row">
-                            <td colSpan={14}>
-                              {row.fasting === 0 && <p className="hint bloodwork-warning">Non-fasting sample.</p>}
-                              {row.fasting === 1 && <p className="hint">Fasting sample.</p>}
-                              <div className="bloodwork-extras">
-                                {EXTRA_LAB_FIELDS.filter((f) => row.extras?.[f.key] !== "" && row.extras?.[f.key] != null).map(
-                                  (f) => (
-                                    <label key={f.key} className="bloodwork-extra">
-                                      {f.label} ({f.unit})
-                                      <input
-                                        type="number"
-                                        step="any"
-                                        value={row.extras[f.key]}
-                                        onChange={(e) =>
-                                          setBloodworkPreview((rows) =>
-                                            rows.map((r) =>
-                                              r._key === row._key
-                                                ? { ...r, extras: { ...r.extras, [f.key]: e.target.value } }
-                                                : r
-                                            )
-                                          )
-                                        }
-                                      />
-                                    </label>
-                                  )
-                                )}
-                              </div>
-                              {Object.entries(row.provenance).map(([field, p]) => (
-                                <span key={field} className="bloodwork-prov">
-                                  {p.label} {p.raw_value}
-                                  {p.unit ? ` ${p.unit}` : ""}
-                                  {p.converted ? " (converted)" : ""}
-                                  {p.flag ? ` [${p.flag}]` : ""}
-                                  {p.verified === false ? " ⚠ not in text" : ""}
-                                  {p.verified === null ? " 📷 from photo" : ""}
-                                </span>
-                              ))}
-                              {row.warnings.map((w) => (
-                                <p key={w} className="hint bloodwork-warning">
-                                  ⚠ {w}
-                                </p>
-                              ))}
-                            </td>
-                          </tr>
-                        )}
-                        </Fragment>
-                      ))}
-                    </tbody>
-                  </table>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                   {bloodworkJob.result?.method && (
                     <p className="hint">
                       Read by:{" "}
@@ -1267,9 +1333,6 @@ export default function HealthPage() {
             </div>
           )}
 
-          <button type="button" className="btn-link" onClick={() => setShowWearableImport((v) => !v)}>
-            {showWearableImport ? "Hide" : "Show"} wearable / health-app import
-          </button>
           {showWearableImport && (
             <div className="bloodwork-import">
               <p className="hint">
@@ -1390,68 +1453,16 @@ export default function HealthPage() {
             </div>
           )}
 
-          {metrics.length > 0 && (
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Weight</th>
-                  <th>Steps</th>
-                  <th>BMI</th>
-                  <th>LDL / HDL</th>
-                  <th>ApoB</th>
-                  <th>Lp(a)</th>
-                  <th>HbA1c</th>
-                  <th>Waist</th>
-                  <th>BP</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {metrics.map((m) => (
-                  <tr key={m.id}>
-                    <td>{formatDate(m.entry_date)}</td>
-                    <td>{m.weight_kg != null ? `${kgToLbs(m.weight_kg)} lbs` : "—"}</td>
-                    <td>{m.steps != null ? m.steps.toLocaleString() : "—"}</td>
-                    <td>{m.bmi ?? "—"}</td>
-                    <td>
-                      {m.ldl_mg_dl ?? "—"} / {m.hdl_mg_dl ?? "—"}
-                    </td>
-                    <td>{m.apob_mg_dl ?? "—"}</td>
-                    <td>
-                      {/* The unit is shown WITH the value, always. mg/dL and
-                          nmol/L are not reliably interconvertible, so a bare
-                          number here would be ambiguous by roughly 2.5x. */}
-                      {m.lpa_value != null
-                        ? `${m.lpa_value} ${m.lpa_unit === "nmol_l" ? "nmol/L" : "mg/dL"}`
-                        : "—"}
-                    </td>
-                    <td>{m.hba1c_percent != null ? `${m.hba1c_percent}%` : "—"}</td>
-                    <td>
-                      {m.waist_cm != null ? `${m.waist_cm}cm` : "—"}
-                      {waistToHeight(m.waist_cm) && (
-                        <div className="hint">W/H {waistToHeight(m.waist_cm)}</div>
-                      )}
-                    </td>
-                    <td>
-                      {m.blood_pressure_systolic && m.blood_pressure_diastolic
-                        ? `${m.blood_pressure_systolic}/${m.blood_pressure_diastolic}`
-                        : "—"}
-                    </td>
-                    <td>
-                      <button className="btn-link btn-link-danger" onClick={() => handleDeleteMetric(m.id)}>
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
+      </div>
+        </>
       )}
 
+      {tab === "knowledge" && (
+        <>
       <KnowledgeFilesPanel />
+
+        </>
+      )}
     </div>
   );
 }

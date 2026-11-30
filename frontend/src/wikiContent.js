@@ -1110,7 +1110,7 @@ export const WIKI_ENTRIES = [
         text:
           "Nobody keeps up with typing six numbers off a lab report every quarter, so results can be imported " +
           "from a **PDF** (from any patient portal), a **CSV or text export**, a **photo of a printed report**, " +
-          "or pasted text. Health > Show bloodwork import.",
+          "or pasted text. Health > Import results.",
       },
       {
         type: "p",
