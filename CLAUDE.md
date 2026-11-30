@@ -77,6 +77,11 @@ open in Excel during a write, which is exactly why this app uses SQLite.
 
 ## Working environment (read before assuming a workflow)
 
+**Update 2026-11-30:** `~/projects/chef` (WSL/Debian host) is the canonical checkout and was
+ahead of the Windows Cowork folder (two migrations and ~17 files missing there); work happens here
+with direct git/docker access. A task/answer exchange with the Cowork chat (for Chrome-extension
+checks) lives in `/mnt/c/Users/JBentley/Claude/Projects/Chef/_exchange/`.
+
 Historically this project was edited from a Cowork (cloud) session with
 no direct git-push or docker access, which forced a three-way split:
 
@@ -418,29 +423,61 @@ properly, not worth forcing into one session.
 
 **Still open, not attempted:**
 
-- **Bloodwork/wearable AI extraction bypasses JSON-schema-constrained
-  decoding entirely** (`health_service.py`'s `run_bloodwork_extraction`/
-  `run_wearable_extraction`, `routers/health.py`'s photo path) — no
-  schema exists for either shape in `app/schemas/ai_extraction.py`. The
-  2026-08-03 audit's claim that all 13 extraction call sites were moved
-  onto `format=<schema>` is wrong for this checkout: these 3 rely on
-  `ai_json_extraction.py`'s bracket-scanning fallback as their *primary*
-  parser, on the highest-consequence data the app extracts (bloodwork).
+- **Wearable AI extraction** (`health_service.run_wearable_extraction`, the non-Apple-Health
+  path) still uses the free-text prompt + bracket-scanning fallback. Bloodwork no longer does --
+  see "Lab-report import" below.
 - `RecipeIngredient.resolved_at` is set by the resolution pipeline but
   missing from both `RecipeIngredientRead`/`Base` and the `_to_read`/
   `_to_list_read` dict — the same "silently dropped field" pattern this
   file already warns about, just not user-visible data this time.
 - No pagination on `GET /api/recipes` (see the gotcha above) — still
   open, still the thing most likely to bite as the catalog grows.
-- **The deployed container is stale**, built 2026-08-20 — now many
-  commits behind `origin/main`, including everything in this section.
-  **Needs `docker compose up -d --build`** — not done as part of this
-  session since it takes the live app down briefly; that decision
-  belongs to whoever is running it.
-- Two new migrations this session (`a4e1c8f27d93` then `b8f2d4c916a5`,
-  chained after `b7e2f5a83c14`) are **not yet committed or pushed** —
-  same as the ruff fix above, that's a deliberate stopping point for the
-  author to review before it ships.
+
+## LLM gateway, activity feedback, model pickers (2026-11-30)
+
+- **All LLM traffic goes through `ollama_client._client()`**, which sends `X-Gate-Caller: chef`.
+  On this host the `ollama_base_url` setting (DB, Settings UI) points at **ollama-gate**
+  (`http://host.docker.internal:11435`, project `~/projects/ollama-gate`), a FIFO proxy shared with
+  Fiduciary and media-api so one app's request never loads a second model under another's. Verified
+  live 2026-11-30 (setting read through `/api/system/settings`). Do not add a second code path that
+  builds its own `ollama.Client` or hits `/api/*` directly for generation. The repo's *default*
+  base URL stays `:11434` (this repo is public; the gateway is this host's choice).
+- **Activity feedback:** `services/llm_gate_service.py` reads the gateway's `GET /queue` and
+  `GET /api/system/llm/status` turns it into `waiting` (who is ahead) / `active` / `busy_other` /
+  `idle`; `unknown` means no gateway (plain Ollama). `hooks/useLlmStatus.js` polls it only while a
+  job is in flight; shown in `JobsBadge` and under the chat input.
+- **Model pickers:** `GET /api/system/llm/models` (`/api/tags` + `/api/show` for capabilities,
+  cached 30 s). `/api/show` is NOT exempt from the gateway queue, so capability lookups use a short
+  timeout and an unknown-capability model is kept in the list rather than hidden. Settings renders
+  `<select>` for the four model keys; falls back to a text box if the server is unreachable.
+  `bge-m3` and `bge-m3:latest` are treated as the same model in the UI.
+
+## Lab-report import (2026-11-30) — read before touching bloodwork
+
+Free-text "ask a 9B model for JSON and do the unit math" was replaced:
+1. `lab_parse_service.py` — pure, deterministic. Exact-match label table (never substring: ratios,
+   non-HDL, VLDL must not become LDL), value/unit/flag/reference parsing, thousands separators,
+   label-over-value layouts, CSV, qualified values (`<10`) refused as numbers, exact unit
+   conversion, plausibility ranges, collected-vs-reported date selection, per-row provenance.
+2. `lab_import_service.py` — runs (1); only if it finds < 3 results (or for photos/scanned PDFs) asks
+   the model to *copy* rows (`ExtractedLabReport` schema, `maxItems` bounded, no arithmetic),
+   interprets them with the same Python, and **refuses any text-sourced model row that cannot be
+   found in the document text**. Image rows are kept but flagged unverifiable.
+3. Fixtures in `backend/tests/fixtures/lab_reports/` (Quest, Labcorp w/ previous-result column,
+   MyChart stacked, CSV) + a hand-built PDF round-trip. **When a new portal layout fails, add its
+   text as a fixture and fix the parser — do not loosen label matching.** All fixtures are
+   synthetic; replace/add with de-identified real exports when available.
+- Not stored by design: qualified values, Lp(a) without a printed unit, anything outside the
+  plausible range. Non-HDL / direct-vs-calc LDL / VLDL have no columns yet (candidate follow-up).
+- The preview UI shows method, per-field provenance and warnings (`HealthPage.jsx`), and now carries
+  ApoB / Lp(a)+unit / HbA1c / waist through confirm (they were previously dropped on the way in).
+
+## Guided tour and WIKI
+
+`components/GuidedTour.jsx` + `tourSteps.js` (data-driven; `data-tour` attributes on the nav links;
+auto-starts once per browser via `localStorage chef.tour.done.v1`; header button "Take the tour"
+dispatches `chef:start-tour`). `npm run ssr-probe` fails if a tour step's `wiki` id is not a real
+`WIKI_ENTRIES` id. Add a tour step when you add a page; add/refresh the WIKI entry in the same commit.
 
 ## Household context this app is designed around
 

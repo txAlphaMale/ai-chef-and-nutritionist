@@ -115,11 +115,20 @@ class HealthBloodworkEntryPreview(BaseModel):
     lpa_unit: str | None = None  # mg_dl | nmol_l
     hba1c_percent: float | None = None
     waist_cm: float | None = None
+    # Why a number is or is not here: warnings (conversions, refused
+    # values, ambiguous columns) and per-field provenance (label as
+    # printed, raw value, unit, converted?, verified against the text?).
+    warnings: list[str] = []
+    provenance: dict[str, dict] = {}
 
 
 class HealthBloodworkImportResponse(BaseModel):
     entries: list[HealthBloodworkEntryPreview]
-    raw_model_output: str
+    # "text" (read by ordinary code, no AI), "text+ai", "ai" (text the code
+    # could not read), "ai_image", "ai_scanned_pdf". The preview says so.
+    method: str = "text"
+    # None when no model was involved.
+    raw_model_output: str | None = None
 
 
 # --- Wearable/health-platform import (backlog B8.2) ------------------------

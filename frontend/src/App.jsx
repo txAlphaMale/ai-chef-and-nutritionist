@@ -27,7 +27,9 @@ import ChatWidget from "./components/ChatWidget";
 import LoginGate from "./components/LoginGate";
 import ExpiringDigestBanner from "./components/ExpiringDigestBanner";
 import RecallBanner from "./components/RecallBanner";
+import GuidedTour from "./components/GuidedTour";
 import JobsBadge from "./components/JobsBadge";
+import { TOUR_START_EVENT } from "./tourSteps";
 import TimersBadge from "./components/TimersBadge";
 import { applyTheme, getCachedTheme } from "./themes";
 
@@ -91,16 +93,25 @@ export default function App() {
           <h1>Chef</h1>
           <p className="subtitle">AI meal planning &amp; kitchen inventory</p>
           <nav className="app-nav">
-            <NavLink to="/" end>
+            <NavLink to="/" end data-tour="nav-home">
               Home
             </NavLink>
-            <NavLink to="/inventory">Inventory</NavLink>
-            <NavLink to="/recipes">Recipes</NavLink>
-            <NavLink to="/meal-plan">Meal Plan</NavLink>
-            <NavLink to="/dining">Dining Out</NavLink>
-            <NavLink to="/health">Health</NavLink>
-            <NavLink to="/settings">Settings</NavLink>
-            <NavLink to="/wiki">WIKI</NavLink>
+            <NavLink to="/inventory" data-tour="nav-inventory">Inventory</NavLink>
+            <NavLink to="/recipes" data-tour="nav-recipes">Recipes</NavLink>
+            <NavLink to="/meal-plan" data-tour="nav-meal-plan">Meal Plan</NavLink>
+            <NavLink to="/dining" data-tour="nav-dining">Dining Out</NavLink>
+            <NavLink to="/health" data-tour="nav-health">Health</NavLink>
+            <NavLink to="/settings" data-tour="nav-settings">Settings</NavLink>
+            <NavLink to="/wiki" data-tour="nav-wiki">
+              WIKI
+            </NavLink>
+            <button
+              type="button"
+              className="btn-link app-nav-tour"
+              onClick={() => window.dispatchEvent(new Event(TOUR_START_EVENT))}
+            >
+              Take the tour
+            </button>
           </nav>
         </header>
         <ExpiringDigestBanner />
@@ -139,6 +150,7 @@ export default function App() {
             in-flight sends, panel open/closed state) across route
             navigation instead of remounting on every page change. */}
         <ChatWidget />
+        <GuidedTour />
       </div>
     </Router>
   );

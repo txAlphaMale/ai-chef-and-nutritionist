@@ -1,0 +1,12 @@
+Quest Diagnostics
+Patient: TEST, PATIENT          Collected: 03/14/2026   Received: 03/14/2026
+Reported: 03/15/2026
+Test Name                In Range   Out Of Range   Reference Range   Lab
+CHOLESTEROL, TOTAL                  218 H          <200 mg/dL        TX
+HDL CHOLESTEROL           52                       > OR = 40 mg/dL   TX
+TRIGLYCERIDES             141                      <150 mg/dL        TX
+LDL-CHOLESTEROL                     142 H          mg/dL (calc)      TX
+CHOL/HDLC RATIO           4.2                      <5.0 (calc)       TX
+NON HDL CHOLESTEROL                 166 H          <130 mg/dL (calc) TX
+GLUCOSE                   92                       65-99 mg/dL       TX
+HEMOGLOBIN A1c            5.6                      <5.7 % of total Hgb TX

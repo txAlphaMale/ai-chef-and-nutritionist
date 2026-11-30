@@ -230,6 +230,11 @@ def build_knowledge_context(db: Session, query: str, k: int = 4) -> str:
 # Metrics were previously only enterable one field at a time via the manual
 # form, which the backlog text correctly called out as unrealistic to keep
 # up with -- nobody types in six numbers from a lab report every quarter.
+# NOTE (2026-11-30): extraction moved to lab_parse_service / lab_import_service
+# (deterministic text parse first, schema-constrained row copying second, unit
+# conversion and source verification in Python). What remains here is text
+# extraction and the date/unit helpers shared with the wearable path.
+#
 # Same architecture as every other unstructured-document import in this app
 # (recipe text/PDF/photo, inventory vision-intake, receipt OCR): extract
 # text (or hand a photo straight to the vision model), ask Ollama for
@@ -259,49 +264,6 @@ def build_knowledge_context(db: Session, query: str, k: int = 4) -> str:
 # "ai_estimated"-equivalent framing below and in HealthPage.jsx's import
 # panel copy, not silently presented as exact.
 
-BLOODWORK_IMPORT_PROMPT = """\
-Extract lab/bloodwork results from the content below and respond with \
-ONLY a JSON object (no other text, no markdown fences) with a single key \
-"entries": an array of objects, one per distinct draw/report date found \
-in the content (usually just one). Each entry object has these keys, \
-using null for anything not actually present in the content -- NEVER \
-invent a plausible-sounding number, and NEVER report a "normal reference \
-range" value as if it were the patient's actual result:
-- "entry_date": string "YYYY-MM-DD" (the date the sample was collected \
-or the report was issued), or null if genuinely not stated
-- "weight_kg": body weight in KILOGRAMS -- convert from pounds if the \
-source uses lbs (kg = lbs / 2.20462), or null
-- "ldl_mg_dl": LDL cholesterol in mg/dL -- convert from mmol/L if needed \
-(mg/dL = mmol/L * 38.67), or null
-- "hdl_mg_dl": HDL cholesterol in mg/dL (same mmol/L conversion if \
-needed), or null
-- "total_cholesterol_mg_dl": total cholesterol in mg/dL (same \
-conversion), or null
-- "triglycerides_mg_dl": triglycerides in mg/dL -- convert from mmol/L \
-if needed (mg/dL = mmol/L * 88.57), or null
-- "blood_pressure_systolic": integer mmHg, or null
-- "blood_pressure_diastolic": integer mmHg, or null
-- "blood_glucose_mg_dl": blood glucose in mg/dL -- convert from mmol/L \
-if needed (mg/dL = mmol/L * 18.02), or null
-- "apob_mg_dl": apolipoprotein B in mg/dL, or null. Often labelled \
-"ApoB" or "Apolipoprotein B"
-- "lpa_value": lipoprotein(a), the NUMBER only, or null. Often labelled \
-"Lp(a)" or "Lipoprotein (a)"
-- "lpa_unit": the unit lipoprotein(a) was reported in -- exactly \
-"mg_dl" or "nmol_l" -- or null if there is no Lp(a) result. DO NOT \
-convert between these two units. They are not reliably \
-interconvertible, so report the number and the unit the lab actually \
-printed
-- "hba1c_percent": hemoglobin A1c as a PERCENT, or null. Often labelled \
-"HbA1c" or "A1c". If the report gives mmol/mol instead, leave this null \
-rather than converting
-- "waist_cm": waist circumference in CENTIMETRES -- convert from inches \
-if the source uses them (cm = inches * 2.54), or null
-
-Content:
-{content}"""
-
-
 def extract_bloodwork_text(raw_bytes: bytes, filename: str, content_type: str) -> str:
     """Plain-text extraction for the two non-image bloodwork import file
     types (PDF lab reports, CSV/plain-text exports) -- mirrors recipe_
@@ -328,29 +290,13 @@ def _parse_entry_date(value) -> str | None:
         return None
     from datetime import datetime as _datetime
 
-    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y", "%d/%m/%Y"):
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y", "%d/%m/%Y", "%B %d, %Y", "%b %d, %Y", "%d-%b-%Y", "%m/%d/%y"):
         try:
             return _datetime.strptime(value.strip(), fmt).date().isoformat()
         except ValueError:
             continue
     return None
 
-
-BLOODWORK_FIELDS = [
-    "weight_kg",
-    "ldl_mg_dl",
-    "hdl_mg_dl",
-    "total_cholesterol_mg_dl",
-    "triglycerides_mg_dl",
-    "blood_glucose_mg_dl",
-    # Backlog B18.1. `lpa_unit` is deliberately NOT in this list: a unit
-    # with no number is not a result, and an entry carrying only a unit
-    # should still be dropped as empty.
-    "apob_mg_dl",
-    "lpa_value",
-    "hba1c_percent",
-    "waist_cm",
-]
 
 # The only two things `lpa_unit` may be. Anything else the model returns is
 # discarded rather than stored, because a value whose scale is unknown is
@@ -373,67 +319,6 @@ def normalize_lpa_unit(raw) -> str | None:
     return None
 
 
-def parse_bloodwork_response(raw_text: str) -> list[dict]:
-    """Defensively extracts the entries array from raw model output.
-    Drops any entry with zero actual metric values -- a common
-    real-world model failure mode is a well-formed but entirely-null
-    object when the source genuinely had nothing extractable, and a
-    date-only/empty row isn't worth showing the user a preview row for."""
-    data = _extract_json_object(raw_text)
-    entries_raw = data.get("entries") if isinstance(data, dict) else None
-    if not isinstance(entries_raw, list):
-        return []
-
-    entries = []
-    for e in entries_raw:
-        if not isinstance(e, dict):
-            continue
-        entry = {
-            "entry_date": _parse_entry_date(e.get("entry_date")),
-            "weight_kg": _safe_float(e.get("weight_kg")),
-            "ldl_mg_dl": _safe_float(e.get("ldl_mg_dl")),
-            "hdl_mg_dl": _safe_float(e.get("hdl_mg_dl")),
-            "total_cholesterol_mg_dl": _safe_float(e.get("total_cholesterol_mg_dl")),
-            "triglycerides_mg_dl": _safe_float(e.get("triglycerides_mg_dl")),
-            "blood_pressure_systolic": _safe_int(e.get("blood_pressure_systolic")),
-            "blood_pressure_diastolic": _safe_int(e.get("blood_pressure_diastolic")),
-            "blood_glucose_mg_dl": _safe_float(e.get("blood_glucose_mg_dl")),
-            "apob_mg_dl": _safe_float(e.get("apob_mg_dl")),
-            "lpa_value": _safe_float(e.get("lpa_value")),
-            "lpa_unit": normalize_lpa_unit(e.get("lpa_unit")),
-            "hba1c_percent": _safe_float(e.get("hba1c_percent")),
-            "waist_cm": _safe_float(e.get("waist_cm")),
-        }
-        # A lipoprotein(a) number whose SCALE is unknown is worse than no
-        # number: mg/dL and nmol/L differ by roughly 2.5x and are not
-        # reliably interconvertible, so an unlabelled value would silently
-        # corrupt the trend it joined. Drop the pair together.
-        if entry["lpa_value"] is not None and entry["lpa_unit"] is None:
-            entry["lpa_value"] = None
-        has_any_value = any(entry[f] is not None for f in BLOODWORK_FIELDS) or (
-            entry["blood_pressure_systolic"] is not None and entry["blood_pressure_diastolic"] is not None
-        )
-        if has_any_value:
-            entries.append(entry)
-    return entries
-
-
-def run_bloodwork_extraction(db: Session, content: str) -> str:
-    """The one Ollama-calling step -- always invoked from inside a
-    background job body (job_queue, backlog B11.1), never directly from
-    a request handler, same discipline as every other AI-consuming
-    endpoint in this app since that backlog item.
-
-    Content is capped by ollama_client.content_char_budget, which scales
-    with the configured context window."""
-    budget = ollama_client.content_char_budget(
-        db, prompt_overhead_chars=len(BLOODWORK_IMPORT_PROMPT), response_reserve_tokens=1500
-    )
-    prompt = BLOODWORK_IMPORT_PROMPT.format(content=content[:budget])
-    response = ollama_client.chat(db, [{"role": "user", "content": prompt}])
-    return ollama_client.extract_content(response)
-
-
 # --- Wearable/health-platform import (backlog B8.2) -------------------
 #
 # Scoped to what could actually be VERIFIED rather than guessed, per
@@ -450,7 +335,7 @@ def run_bloodwork_extraction(db: Session, content: str) -> str:
 #
 # 2. Everything else (a Google Health Connect export, a Withings CSV, a
 #    third-party wearable-export tool's own file) is routed through the
-#    SAME free-text Ollama extraction pipeline BLOODWORK_IMPORT_PROMPT
+#    SAME free-text Ollama extraction pipeline the old bloodwork prompt
 #    already established, via a sibling WEARABLE_IMPORT_PROMPT. This is a
 #    deliberate choice, not a fallback of convenience: verified live
 #    that Android Health Connect's own native
@@ -503,7 +388,7 @@ def run_wearable_extraction(db: Session, content: str) -> str:
 
 def parse_wearable_ai_response(raw_text: str) -> list[dict]:
     """Same defensive-JSON-object-extraction discipline as
-    parse_bloodwork_response. Drops entries with neither weight nor
+    the old bloodwork parser. Drops entries with neither weight nor
     steps -- a date-only row with nothing else extracted isn't worth a
     preview row."""
     data = _extract_json_object(raw_text)

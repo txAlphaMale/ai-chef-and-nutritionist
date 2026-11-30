@@ -465,6 +465,15 @@ body {
   background: color-mix(in srgb, var(--color-danger) 12%, transparent);
 }
 
+.jobs-badge-waiting {
+  border-color: var(--color-warning, #d4a017);
+  background: color-mix(in srgb, var(--color-warning, #d4a017) 14%, transparent);
+}
+
+.jobs-badge-llm {
+  opacity: 0.9;
+}
+
 .jobs-badge-spinner {
   display: inline-block;
   width: 14px;
@@ -3388,4 +3397,82 @@ tr.urgency-low td {
   border-color: var(--color-secondary);
   color: var(--color-secondary);
   background: color-mix(in srgb, var(--color-secondary) 10%, transparent);
+}
+
+.bloodwork-notes-row td {
+  font-size: var(--font-sm, 0.85em);
+  padding-top: 0;
+}
+
+.bloodwork-prov {
+  display: inline-block;
+  margin-right: var(--spacing-3);
+  opacity: 0.85;
+}
+
+.bloodwork-warning {
+  margin: var(--spacing-1) 0 0;
+}
+
+/* --- Guided tour --- */
+.app-nav-tour {
+  margin-left: auto;
+}
+
+.tour-root {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  pointer-events: none;
+}
+
+.tour-dim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.tour-spotlight {
+  position: fixed;
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55);
+  outline: 2px solid var(--color-accent);
+  transition: top 0.2s, left 0.2s, width 0.2s, height 0.2s;
+}
+
+.tour-card {
+  position: fixed;
+  pointer-events: auto;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--spacing-3);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+}
+
+.tour-card h3 {
+  margin: 0 0 var(--spacing-2);
+}
+
+.tour-progress {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-sm);
+}
+
+.tour-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.tour-actions-spacer {
+  flex: 1;
+}
+
+@media print {
+  .tour-root {
+    display: none !important;
+  }
 }

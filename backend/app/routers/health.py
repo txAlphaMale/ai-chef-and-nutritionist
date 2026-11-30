@@ -27,7 +27,7 @@ from app.schemas.health import (
     MetricTrend,
 )
 from app.schemas.jobs import JobEnqueuedResponse
-from app.services import health_service, job_queue, ollama_client
+from app.services import health_service, job_queue, lab_import_service
 
 router = APIRouter(prefix="/api/health", tags=["health"])
 
@@ -94,24 +94,19 @@ async def import_bloodwork(file: UploadFile | None = None, text: str | None = Fo
         db = SessionLocal()
         try:
             if text:
-                content = text
+                result = lab_import_service.import_text(db, text)
             elif content_type.startswith("image/"):
-                response = ollama_client.describe_image(
-                    db,
-                    raw_bytes,
-                    health_service.BLOODWORK_IMPORT_PROMPT.format(content="[see attached photo]"),
-                )
-                raw_output = ollama_client.extract_content(response)
-                entries = health_service.parse_bloodwork_response(raw_output)
-                return HealthBloodworkImportResponse(entries=entries, raw_model_output=raw_output).model_dump()
+                result = lab_import_service.import_image(db, raw_bytes)
             else:
                 content = health_service.extract_bloodwork_text(raw_bytes, filename, content_type)
-                if not content.strip():
+                if content.strip():
+                    result = lab_import_service.import_text(db, content)
+                elif filename.endswith(".pdf") or content_type == "application/pdf":
+                    # No text layer: a scanned PDF. Read its pages as images.
+                    result = lab_import_service.import_scanned_pdf(db, raw_bytes)
+                else:
                     raise RuntimeError("Could not read any text from that file")
-
-            raw_output = health_service.run_bloodwork_extraction(db, content)
-            entries = health_service.parse_bloodwork_response(raw_output)
-            return HealthBloodworkImportResponse(entries=entries, raw_model_output=raw_output).model_dump()
+            return HealthBloodworkImportResponse(**result).model_dump()
         finally:
             db.close()
 

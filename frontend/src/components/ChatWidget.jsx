@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useBackgroundJob } from "../hooks/useBackgroundJob";
+import { useLlmStatus } from "../hooks/useLlmStatus";
 import IngredientMatchPicker from "./IngredientMatchPicker";
 
 const SESSION_STORAGE_KEY = "chef.chat.session_id";
@@ -216,6 +217,7 @@ export default function ChatWidget() {
   const [error, setError] = useState(null);
   const sendJob = useBackgroundJob(`chef.job.chat.${sessionId}`);
   const busy = sendJob.busy;
+  const llm = useLlmStatus(busy);
   const [actionStatus, setActionStatus] = useState({}); // actionKey -> "pending"|"done"|"error:<msg>"
   const [actionResults, setActionResults] = useState({}); // actionKey -> executeAction's resolved value
   // actionKey -> IngredientResolutionResponse from a 409 (audit P1-5)
@@ -358,6 +360,8 @@ export default function ChatWidget() {
             ))}
           </div>
           {error && <p className="error-text">{error}</p>}
+          {busy && llm?.state === "waiting" && <p className="hint">⏳ {llm.message}. Your message will run next.</p>}
+          {busy && llm?.state === "active" && <p className="hint">⚙ The Chef is working on it...</p>}
           <div className="form-row">
             <input
               placeholder="We made the lentil soup..."

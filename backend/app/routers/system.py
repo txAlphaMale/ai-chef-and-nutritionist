@@ -24,6 +24,7 @@ from app.services import (
     dashboard_service,
     google_calendar_service,
     icloud_calendar_service,
+    llm_gate_service,
     log_service,
     ollama_client,
     settings_service,
@@ -48,6 +49,23 @@ def update_setting(key: str, payload: SettingUpdate, db: Session = Depends(get_d
         raise HTTPException(status_code=404, detail=f"Unknown setting key: {key}")
     settings_service.set_setting(db, key, payload.value)
     return settings_service.list_settings_for_display(db)
+
+
+@router.get("/llm/models")
+def llm_models(refresh: bool = False, db: Session = Depends(get_db)):
+    """Models installed on the Ollama server (asked through the configured
+    base URL, i.e. the gateway), with per-setting suggestions, so the
+    Settings page can offer a dropdown rather than a text box."""
+    data = llm_gate_service.list_models(db, force=refresh)
+    data["options"] = {k: llm_gate_service.model_options_for(k, data["models"]) for k in llm_gate_service.MODEL_SETTING_NEEDS}
+    return data
+
+
+@router.get("/llm/status")
+def llm_status(db: Session = Depends(get_db)):
+    """Is Chef's AI request waiting on the GPU, or running? Cheap; polled
+    by the header badge only while a job is in flight."""
+    return llm_gate_service.get_status(db)
 
 
 def _prompt_view(prompt_key: str, row: SystemPrompt | None) -> dict:

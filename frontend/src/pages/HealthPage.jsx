@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { api } from "../api";
 import KnowledgeFilesPanel from "../components/KnowledgeFilesPanel";
 import TrendChart from "../components/TrendChart";
@@ -310,6 +310,13 @@ export default function HealthPage() {
         blood_pressure_systolic: e.blood_pressure_systolic ?? "",
         blood_pressure_diastolic: e.blood_pressure_diastolic ?? "",
         blood_glucose_mg_dl: e.blood_glucose_mg_dl ?? "",
+        apob_mg_dl: e.apob_mg_dl ?? "",
+        lpa_value: e.lpa_value ?? "",
+        lpa_unit: e.lpa_unit ?? "",
+        hba1c_percent: e.hba1c_percent ?? "",
+        waist_cm: e.waist_cm ?? "",
+        warnings: e.warnings || [],
+        provenance: e.provenance || {},
         member_id: selectedMemberId ?? "",
       }))
     );
@@ -362,6 +369,13 @@ export default function HealthPage() {
         blood_pressure_systolic: row.blood_pressure_systolic === "" ? null : Number(row.blood_pressure_systolic),
         blood_pressure_diastolic: row.blood_pressure_diastolic === "" ? null : Number(row.blood_pressure_diastolic),
         blood_glucose_mg_dl: row.blood_glucose_mg_dl === "" ? null : Number(row.blood_glucose_mg_dl),
+        apob_mg_dl: row.apob_mg_dl === "" ? null : Number(row.apob_mg_dl),
+        // Lp(a) travels with its unit or not at all (see the model): a
+        // number whose scale is unknown must not join a trend line.
+        lpa_value: row.lpa_value === "" || !row.lpa_unit ? null : Number(row.lpa_value),
+        lpa_unit: row.lpa_value === "" || !row.lpa_unit ? null : row.lpa_unit,
+        hba1c_percent: row.hba1c_percent === "" ? null : Number(row.hba1c_percent),
+        waist_cm: row.waist_cm === "" ? null : Number(row.waist_cm),
         source: "import",
       });
       discardBloodworkRow(row._key);
@@ -900,9 +914,11 @@ export default function HealthPage() {
             <div className="bloodwork-import">
               <p className="hint">
                 Upload a lab report (PDF or a photo of a printed report), a CSV/text export, or paste values
-                directly -- extracted numbers are a preview to review before anything is saved. Unit
-                conversion (lbs, mmol/L) is done by the AI model reading the source, not a guaranteed-exact
-                calculation -- double-check anything that looks off before confirming.
+                directly -- extracted numbers are a preview to review before anything is saved. Numbers
+                are read by ordinary code wherever the report is a readable table (no AI involved), and unit
+                conversion (lbs, mmol/L) is exact arithmetic. The AI is used only for layouts the code cannot
+                read and for photos or scanned PDFs -- those rows are flagged, so compare them with the
+                original before confirming.
               </p>
               <form onSubmit={handleBloodworkSubmit}>
                 <div className="form-row">
@@ -949,12 +965,17 @@ export default function HealthPage() {
                         <th>Trig.</th>
                         <th>BP</th>
                         <th>Glucose</th>
+                        <th>ApoB</th>
+                        <th>Lp(a)</th>
+                        <th>HbA1c %</th>
+                        <th>Waist (cm)</th>
                         <th></th>
                       </tr>
                     </thead>
                     <tbody>
                       {bloodworkPreview.map((row) => (
-                        <tr key={row._key}>
+                        <Fragment key={row._key}>
+                        <tr>
                           <td data-label="Member">
                             <select
                               value={row.member_id}
@@ -1035,6 +1056,46 @@ export default function HealthPage() {
                               onChange={(e) => updateBloodworkRow(row._key, "blood_glucose_mg_dl", e.target.value)}
                             />
                           </td>
+                          <td data-label="ApoB">
+                            <input
+                              type="number"
+                              value={row.apob_mg_dl}
+                              onChange={(e) => updateBloodworkRow(row._key, "apob_mg_dl", e.target.value)}
+                            />
+                          </td>
+                          <td data-label="Lp(a)">
+                            <input
+                              type="number"
+                              step="any"
+                              value={row.lpa_value}
+                              onChange={(e) => updateBloodworkRow(row._key, "lpa_value", e.target.value)}
+                            />
+                            <select
+                              value={row.lpa_unit}
+                              aria-label="Lp(a) unit"
+                              onChange={(e) => updateBloodworkRow(row._key, "lpa_unit", e.target.value)}
+                            >
+                              <option value="">unit?</option>
+                              <option value="mg_dl">mg/dL</option>
+                              <option value="nmol_l">nmol/L</option>
+                            </select>
+                          </td>
+                          <td data-label="HbA1c">
+                            <input
+                              type="number"
+                              step="any"
+                              value={row.hba1c_percent}
+                              onChange={(e) => updateBloodworkRow(row._key, "hba1c_percent", e.target.value)}
+                            />
+                          </td>
+                          <td data-label="Waist">
+                            <input
+                              type="number"
+                              step="any"
+                              value={row.waist_cm}
+                              onChange={(e) => updateBloodworkRow(row._key, "waist_cm", e.target.value)}
+                            />
+                          </td>
                           <td>
                             <button
                               type="button"
@@ -1054,9 +1115,44 @@ export default function HealthPage() {
                             </button>
                           </td>
                         </tr>
+                        {(row.warnings.length > 0 || Object.keys(row.provenance).length > 0) && (
+                          <tr className="bloodwork-notes-row">
+                            <td colSpan={14}>
+                              {Object.entries(row.provenance).map(([field, p]) => (
+                                <span key={field} className="bloodwork-prov">
+                                  {p.label} {p.raw_value}
+                                  {p.unit ? ` ${p.unit}` : ""}
+                                  {p.converted ? " (converted)" : ""}
+                                  {p.flag ? ` [${p.flag}]` : ""}
+                                  {p.verified === false ? " ⚠ not in text" : ""}
+                                  {p.verified === null ? " 📷 from photo" : ""}
+                                </span>
+                              ))}
+                              {row.warnings.map((w) => (
+                                <p key={w} className="hint bloodwork-warning">
+                                  ⚠ {w}
+                                </p>
+                              ))}
+                            </td>
+                          </tr>
+                        )}
+                        </Fragment>
                       ))}
                     </tbody>
                   </table>
+                  {bloodworkJob.result?.method && (
+                    <p className="hint">
+                      Read by:{" "}
+                      {{
+                        text: "ordinary code (no AI)",
+                        "text+ai": "ordinary code, with the AI filling gaps",
+                        ai: "the AI (layout not recognised) -- values were checked against the text",
+                        ai_image: "the AI, from a photo",
+                        ai_scanned_pdf: "the AI, from a scanned PDF",
+                      }[bloodworkJob.result.method] || bloodworkJob.result.method}
+                      .
+                    </p>
+                  )}
                   <div className="form-actions">
                     <button
                       type="button"

@@ -20,38 +20,6 @@ def test_an_unrecognised_lpa_unit_is_none_rather_than_a_guess():
     assert normalize_lpa_unit(None) is None
 
 
-def test_an_lpa_number_with_no_unit_is_discarded_not_stored():
-    """The scale matters more than the number here. mg/dL and nmol/L differ
-    by roughly 2.5x and are not reliably interconvertible, so an unlabelled
-    value would silently corrupt whatever trend it joined."""
-    from app.services.health_service import parse_bloodwork_response
-
-    entries = parse_bloodwork_response(
-        '{"entries": [{"entry_date": "2026-08-18", "lpa_value": 75, "lpa_unit": "furlongs", "ldl_mg_dl": 130}]}'
-    )
-
-    assert len(entries) == 1
-    assert entries[0]["lpa_value"] is None
-    assert entries[0]["ldl_mg_dl"] == 130, "the rest of the panel survives"
-
-
-def test_an_lpa_value_keeps_its_unit_when_the_lab_gave_one():
-    from app.services.health_service import parse_bloodwork_response
-
-    entries = parse_bloodwork_response(
-        '{"entries": [{"entry_date": "2026-08-18", "lpa_value": 75, "lpa_unit": "nmol/L"}]}'
-    )
-
-    assert (entries[0]["lpa_value"], entries[0]["lpa_unit"]) == (75.0, "nmol_l")
-
-
-def test_a_unit_with_no_number_is_not_a_result():
-    """An entry carrying only `lpa_unit` must still be dropped as empty."""
-    from app.services.health_service import parse_bloodwork_response
-
-    assert parse_bloodwork_response('{"entries": [{"entry_date": "2026-08-18", "lpa_unit": "mg/dL"}]}') == []
-
-
 def test_waist_to_height_is_a_ratio_and_nothing_else():
     """Deliberately no category and no threshold: interpreting it is a
     clinician's job, and this app does not hand out risk labels."""

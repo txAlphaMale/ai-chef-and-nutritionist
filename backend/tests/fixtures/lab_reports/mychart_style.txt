@@ -1,0 +1,18 @@
+Lipid Panel
+Collected on Jan 9, 2026 8:12 AM
+Component                Your Value        Standard Range     Units
+Cholesterol
+188
+<200
+mg/dL
+LDL Cholesterol
+3.1
+<2.6
+mmol/L
+HDL Cholesterol
+1.6 mmol/L
+Triglycerides
+1.2
+mmol/L
+Hemoglobin A1c
+37 mmol/mol

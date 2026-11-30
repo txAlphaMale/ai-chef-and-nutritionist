@@ -1,0 +1,8 @@
+Test,Result,Units,Reference Range,Flag,Date
+"Cholesterol, Total",205,mg/dL,<200,H,2026-02-11
+LDL Cholesterol Direct,138,mg/dL,<100,H,2026-02-11
+HDL Cholesterol,47,mg/dL,>40,,2026-02-11
+Triglycerides,"1,020",mg/dL,<150,H,2026-02-11
+Weight,182,lbs,,,2026-02-11
+Blood Pressure,128/82,mmHg,,,2026-02-11
+Lipoprotein(a),45,mg/dL,<30,H,2026-02-11

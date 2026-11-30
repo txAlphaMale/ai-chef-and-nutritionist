@@ -59,6 +59,9 @@ _CONNECT_TIMEOUT = 10.0
 _WRITE_TIMEOUT = 60.0
 _POOL_TIMEOUT = 10.0
 
+# How this app identifies itself to the LLM gateway (ollama-gate).
+GATE_CALLER = "chef"
+
 _DEFAULT_TIMEOUT_SECONDS = 600.0
 _MIN_TIMEOUT_SECONDS = 30.0
 
@@ -89,7 +92,10 @@ def _client(db: Session) -> ollama.Client:
         write=_WRITE_TIMEOUT,
         pool=_POOL_TIMEOUT,
     )
-    return ollama.Client(host=base_url, timeout=timeout)
+    # X-Gate-Caller names this app to the LLM gateway (ollama-gate) so its
+    # /queue view and FIFO affinity can tell Chef apart from Fiduciary or
+    # media-api. A plain Ollama server ignores the header.
+    return ollama.Client(host=base_url, timeout=timeout, headers={"X-Gate-Caller": GATE_CALLER})
 
 
 def _num_ctx(db: Session) -> int:
@@ -462,7 +468,7 @@ def ping(db: Session) -> bool:
     indicator."""
     try:
         base_url = settings_service.get_setting(db, "ollama_base_url")
-        ollama.Client(host=base_url, timeout=httpx.Timeout(5.0)).list()
+        ollama.Client(host=base_url, timeout=httpx.Timeout(5.0), headers={"X-Gate-Caller": GATE_CALLER}).list()
         return True
     except Exception:
         return False

@@ -524,15 +524,17 @@ export const WIKI_ENTRIES = [
       {
         type: "p",
         text:
-          "Chef works with nothing configured, but four settings unlock most of it. Work down this list in " +
+          "Press **Take the tour** in the header for a two-minute walkthrough of every page. Chef works with " +
+          "nothing configured, but four settings unlock most of it. Work down this list in " +
           "order -- each step is useful on its own, so you can stop anywhere and come back.",
       },
       {
         type: "steps",
         items: [
           "**Point Chef at Ollama.** Settings > AI & Models > Ollama base URL. The default " +
-            "`http://host.docker.internal:11434` reaches an Ollama running on the same machine as the container. " +
-            "The Connection status strip at the top of Settings turns green when it can reach it.",
+            "`http://host.docker.internal:11434` reaches an Ollama running on the same machine as the container " +
+            "(use the LLM gateway's address instead if other apps share the GPU). The Connection status strip " +
+            "at the top of Settings turns green when it can reach it, and the model fields become drop-downs.",
           "**Tell Chef about your household.** Health > Household: how many people, dietary restrictions, and " +
             "any goals. This is the single biggest influence on what gets planned.",
           "**Turn on the knowledge files you want.** Health > Knowledge files. Chef ships with a small " +
@@ -592,6 +594,14 @@ export const WIKI_ENTRIES = [
           "the import waits its turn rather than fighting for the same model. The elapsed time is shown against " +
           "a typical duration learned from your own past runs, so \"8:04 of ~41:52 typical\" means this kind of " +
           "job has historically taken about forty minutes on your hardware.",
+      },
+      {
+        type: "p",
+        text:
+          "**Sharing the GPU.** If Chef is pointed at the LLM gateway (see \"Sharing the GPU with other apps\"), " +
+          "the badge also says whether your request is **waiting** (\"Waiting for the GPU -- 1 request ahead " +
+          "(media-api)\") or **in progress** (\"AI is generating\"). The same line appears under the chat box. " +
+          "Waiting is normal when another app is rendering or chatting; nothing is stuck.",
       },
       {
         type: "note",
@@ -1093,28 +1103,59 @@ export const WIKI_ENTRIES = [
   {
     id: "bloodwork-import",
     category: "Health & nutrition",
-    title: "Importing bloodwork and wearable data",
+    title: "Importing lab results and wearable data",
     body: [
       {
         type: "p",
         text:
-          "Nobody keeps up with typing six numbers off a lab report every quarter, so a panel can be imported " +
-          "from a CSV, a PDF, a **photo of the printed report**, or pasted text. Lab wording varies wildly " +
-          "even within one lab, so this goes through free-text AI extraction rather than a fixed column map.",
+          "Nobody keeps up with typing six numbers off a lab report every quarter, so results can be imported " +
+          "from a **PDF** (from any patient portal), a **CSV or text export**, a **photo of a printed report**, " +
+          "or pasted text. Health > Show bloodwork import.",
+      },
+      {
+        type: "p",
+        text:
+          "**How it reads your report.** Portals print the same results with different wording and layouts " +
+          "(\"LDL-C (NIH Calc)\", \"Cholesterol, LDL\", a Previous Result column, the value on the line below " +
+          "the name...). Chef first reads the page with ordinary code that knows those variations -- **no AI " +
+          "involved**, and unit conversion (mmol/L to mg/dL, lbs to kg, A1c mmol/mol to %) is exact arithmetic. " +
+          "Only if it cannot read the layout does it ask the AI to copy the rows it can see, and then " +
+          "every number the AI returns must be found in the document text or it is refused. The preview " +
+          "tells you which method was used.",
+      },
+      {
+        type: "steps",
+        items: [
+          "Upload the file (or paste values) and press Extract.",
+          "Read the **preview**: each field shows the label as printed, the raw value, and whether it was " +
+            "converted. A \u26a0 line explains anything Chef refused or is unsure about.",
+          "Choose the household member, fix anything that looks wrong, then **Add** the row (or Add all).",
+        ],
+      },
+      {
+        type: "p",
+        text:
+          "**What Chef will not do.** A result printed as a limit (\"<10\", \">1000\") is **not stored as a " +
+          "number** -- it is a bound, not a measurement. A value with no unit is accepted only if the number " +
+          "makes sense in the usual unit (an LDL of 3.1 is refused, not guessed to be mmol/L). Lp(a) is kept in " +
+          "the unit the lab printed, because its two units cannot be converted. Ratios, non-HDL and VLDL rows " +
+          "are never mistaken for LDL or total cholesterol. If a report lists both calculated and direct LDL, " +
+          "the direct one is used and the difference is shown.",
+      },
+      {
+        type: "note",
+        text:
+          "**Photos and scanned PDFs** go through the AI vision model, so those rows are flagged \"read from a " +
+          "photo\" -- compare them with the original before you add them. Reports with several draw dates " +
+          "are best imported one at a time; Chef warns when it sees more than one collection date.",
       },
       {
         type: "p",
         text:
           "Apple Health exports (`export.xml` or the zip) are parsed directly for weight and daily steps. " +
-          "Google Health Connect has no stable documented export format, so its files go through the same " +
-          "free-text extraction path rather than being guessed at.",
-      },
-      {
-        type: "note",
-        text:
-          "Every import produces a **preview you confirm row by row**. Nothing reaches your health history " +
-          "until you accept it, and each accepted row goes through the ordinary create path -- so an imported " +
-          "entry is identical to a typed one.",
+          "Google Health Connect has no stable documented export format, so its files go through free-text " +
+          "AI extraction instead of a guessed parser. Every import is a preview you confirm; nothing reaches " +
+          "your health history until you accept it.",
       },
     ],
   },
@@ -1273,6 +1314,15 @@ export const WIKI_ENTRIES = [
       {
         type: "p",
         text:
+          "Model settings are **drop-down lists of what is actually installed** on your Ollama server -- no " +
+          "typing names from memory. Use *Refresh model list* after pulling a new model. A model the server " +
+          "no longer has stays selectable but is marked \"(not installed)\", so opening the page never " +
+          "silently changes a working setup. If the list cannot be loaded (wrong base URL), the fields fall " +
+          "back to plain text.",
+      },
+      {
+        type: "p",
+        text:
           "Chef uses four Ollama models, all configurable in Settings > AI & Models: a **chat** model (chat, " +
           "meal planning, recipe generation), an **extraction** model (structured parsing), a **vision** model " +
           "(photos of food, receipts, printed reports), and an **embedding** model (knowledge file indexing).",
@@ -1295,6 +1345,35 @@ export const WIKI_ENTRIES = [
   },
 
   // --- Integrations -------------------------------------------------------
+  {
+    id: "llm-gateway",
+    category: "AI & the Chef",
+    title: "Sharing the GPU with other apps (the LLM gateway)",
+    body: [
+      {
+        type: "p",
+        text:
+          "One GPU can only do one thing well at a time. If several apps (Chef, a finance app, an image " +
+          "generator) each talk to Ollama directly, they can load different models at once and slow each " +
+          "other to a crawl. An **LLM gateway** sits in front of Ollama and lines the requests up. Point " +
+          "Chef's *Ollama base URL* at the gateway and its requests simply take their turn.",
+      },
+      {
+        type: "p",
+        text:
+          "Chef tells the gateway who it is on every request, and asks it what is happening. That is where " +
+          "the \"Waiting for the GPU -- N requests ahead (who)\" and \"AI is generating\" messages come from. " +
+          "With plain Ollama (no gateway) those messages are simply absent.",
+      },
+      {
+        type: "note",
+        text:
+          "Long waits are not errors. A big model can take minutes to load, and an image render ahead of you " +
+          "can take longer. The request timeout in Settings > AI & Models bounds how long Chef waits on any " +
+          "single call.",
+      },
+    ],
+  },
   {
     id: "icloud-calendar-setup",
     category: "Integrations",

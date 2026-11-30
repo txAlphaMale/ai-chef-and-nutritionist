@@ -1,0 +1,159 @@
+"""Lab-report parsing against fixtures shaped like real patient portals.
+
+Each fixture in tests/fixtures/lab_reports is a layout seen in the wild
+(Quest, Labcorp with a "previous result" column, MyChart's label-over-value
+stacking, a CSV export). The assertions are about the things that go wrong
+for a household steering meals by these numbers: a ratio read as LDL, a
+reference bound or prior result read as the value, a unit lost, an
+mmol/L figure stored as mg/dL.
+"""
+
+from __future__ import annotations
+
+import pathlib
+
+import pytest
+
+from app.services import lab_parse_service as lab
+
+FIX = pathlib.Path(__file__).parent / "fixtures" / "lab_reports"
+
+
+def _entry(name: str) -> tuple[dict, list]:
+    text = (FIX / name).read_text()
+    results = lab.parse_lab_lines(text)
+    d, warns = lab.find_report_date(text)
+    return lab.build_entry(results, d.isoformat() if d else None, warns), results
+
+
+def test_quest_layout_values_flags_and_ratios_excluded():
+    e, results = _entry("quest_style.txt")
+    assert e["entry_date"] == "2026-03-14", "collected date wins over reported"
+    assert (e["total_cholesterol_mg_dl"], e["hdl_mg_dl"], e["triglycerides_mg_dl"], e["ldl_mg_dl"]) == (218, 52, 141, 142)
+    assert e["blood_glucose_mg_dl"] == 92 and e["hba1c_percent"] == 5.6
+    labels = {r.label for r in results}
+    assert not any("RATIO" in label or "NON HDL" in label for label in labels), "ratios and non-HDL are not LDL/total"
+    assert e["warnings"] == []
+
+
+def test_labcorp_previous_result_column_does_not_become_the_value():
+    e, _ = _entry("labcorp_style.txt")
+    assert e["entry_date"] == "2026-04-02", "'Date Collected' beats 'Date Reported' on the same line"
+    assert e["ldl_mg_dl"] == 122 and e["total_cholesterol_mg_dl"] == 201, "current, not 107/185 from last year"
+    assert e["hdl_mg_dl"] == 61
+    assert e["apob_mg_dl"] == 95
+    assert not any("VLDL" in p["label"] for p in e["provenance"].values())
+
+
+def test_qualified_value_is_a_warning_not_a_number():
+    e, _ = _entry("labcorp_style.txt")
+    assert e["lpa_value"] is None and e["lpa_unit"] is None
+    assert any("<10" in w and "not stored" in w for w in e["warnings"])
+
+
+def test_mychart_stacked_layout_converts_mmol_in_python():
+    e, _ = _entry("mychart_style.txt")
+    assert e["entry_date"] == "2026-01-09"
+    assert e["total_cholesterol_mg_dl"] == 188
+    assert e["ldl_mg_dl"] == pytest.approx(119.9, abs=0.1), "3.1 mmol/L x 38.67"
+    assert e["hdl_mg_dl"] == pytest.approx(61.9, abs=0.1)
+    assert e["triglycerides_mg_dl"] == pytest.approx(106.3, abs=0.1), "1.2 mmol/L x 88.57"
+    assert e["hba1c_percent"] == 5.5, "37 mmol/mol -> 5.5 %"
+    assert e["provenance"]["ldl_mg_dl"]["converted"] is True
+
+
+def test_csv_export_rows_with_thousands_separator_bp_and_lpa():
+    text = (FIX / "export.csv").read_text()
+    results = lab.parse_lab_lines(text)
+    by_key = {r.key: r for r in results}
+    assert by_key["triglycerides_mg_dl"].value == 1020
+    assert (by_key["bp"].systolic, by_key["bp"].diastolic) == (128, 82)
+    assert by_key["lpa"].value == 45 and by_key["lpa"].lpa_unit == "mg_dl"
+    assert by_key["weight_kg"].value == pytest.approx(82.6, abs=0.1)
+    assert {r.row_date for r in results} == {"2026-02-11"}
+
+
+def test_direct_ldl_wins_over_calculated_and_the_disagreement_is_shown():
+    text = "LDL Cholesterol Calc  150 mg/dL\nLDL Cholesterol Direct  138 mg/dL\n"
+    e = lab.build_entry(lab.parse_lab_lines(text), "2026-01-01")
+    assert e["ldl_mg_dl"] == 138
+    assert any("both appear" in w for w in e["warnings"])
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["Cholesterol/HDL Ratio", "Non-HDL Cholesterol", "VLDL Cholesterol", "LDL/HDL Ratio", "HDL Large", "Cholesterol, LDL Particle Number"],
+)
+def test_look_alike_labels_never_match(label):
+    assert lab.match_label(label) is None
+
+
+@pytest.mark.parametrize(
+    "label,key",
+    [
+        ("LDL-C (NIH Calc)", "ldl_mg_dl"),
+        ("Cholesterol, Total", "total_cholesterol_mg_dl"),
+        ("CHOLESTEROL", "total_cholesterol_mg_dl"),
+        ("HbA1c", "hba1c_percent"),
+        ("Hemoglobin A1c", "hba1c_percent"),
+        ("Lipoprotein (a)", "lpa"),
+        ("Apo B", "apob_mg_dl"),
+        ("Glucose, Fasting", "blood_glucose_mg_dl"),
+    ],
+)
+def test_label_variants_map(label, key):
+    assert lab.match_label(label) == key
+
+
+def test_no_unit_and_implausible_in_default_unit_is_refused_not_guessed():
+    r = lab.resolve_value("ldl_mg_dl", "LDL", "3.1", None)
+    assert r.value is None and any("plausible" in w for w in r.warnings)
+
+
+def test_no_unit_but_plausible_is_assumed_and_says_so():
+    r = lab.resolve_value("ldl_mg_dl", "LDL", "130", None)
+    assert r.value == 130 and any("assumed" in w for w in r.warnings)
+
+
+def test_lpa_without_a_unit_is_not_stored():
+    r = lab.resolve_value("lpa", "Lp(a)", "75", None)
+    assert r.value is None and r.lpa_unit is None
+
+
+def test_lpa_mg_per_l_converts_exactly():
+    r = lab.resolve_value("lpa", "Lp(a)", "300", "mg/L")
+    assert (r.value, r.lpa_unit) == (30.0, "mg_dl")
+
+
+def test_european_decimal_comma_and_thousands():
+    assert lab.parse_number("5,6") == 5.6
+    assert lab.parse_number("1,020") == 1020
+
+
+def test_dates_in_several_portal_formats():
+    for text, iso in [
+        ("Collected: 2026-07-15", "2026-07-15"),
+        ("Collected: 07/15/2026", "2026-07-15"),
+        ("Date collected Jul 15, 2026 8:00", "2026-07-15"),
+        ("Specimen collected 15-Jul-2026", "2026-07-15"),
+        ("Collected 7/15/26", "2026-07-15"),
+    ]:
+        d, _ = lab.find_report_date(text)
+        assert d is not None and d.isoformat() == iso, text
+
+
+def test_two_different_collection_dates_warn():
+    d, warns = lab.find_report_date("Collected: 01/05/2026\nCollected: 04/05/2026\n")
+    assert d.isoformat() == "2026-01-05" and any("more than one" in w for w in warns)
+
+
+def test_no_date_is_reported_not_invented():
+    d, warns = lab.find_report_date("LDL 130 mg/dL")
+    assert d is None and warns
+
+
+def test_line_contains_checks_label_and_value_together():
+    text = "HDL Cholesterol   52 mg/dL\nTriglycerides 141 mg/dL"
+    assert lab.line_contains(text, "HDL Cholesterol", "52")
+    assert not lab.line_contains(text, "HDL Cholesterol", "141"), "the number exists, but on another test's line"
+    assert not lab.line_contains(text, "LDL", "999")

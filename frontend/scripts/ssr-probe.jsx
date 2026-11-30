@@ -49,6 +49,9 @@ import ExpiringDigestBanner from "../src/components/ExpiringDigestBanner";
 import RecallBanner from "../src/components/RecallBanner";
 import JobsBadge from "../src/components/JobsBadge";
 import TimersBadge from "../src/components/TimersBadge";
+import GuidedTour from "../src/components/GuidedTour";
+import { TOUR_STEPS } from "../src/tourSteps";
+import { WIKI_ENTRIES } from "../src/wikiContent";
 
 // Every route in App.jsx, plus the five always-mounted shell components
 // that live OUTSIDE <Routes> -- those render on every page in the real
@@ -74,6 +77,7 @@ const SUBJECTS = [
   { name: "RecallBanner", path: "/", element: <RecallBanner /> },
   { name: "JobsBadge", path: "/", element: <JobsBadge /> },
   { name: "TimersBadge", path: "/", element: <TimersBadge /> },
+  { name: "GuidedTour", path: "/", element: <GuidedTour /> },
 ];
 
 // Browser globals these components touch during render (not only in
@@ -136,7 +140,19 @@ function silenceUseLayoutEffectWarning() {
   };
 }
 
+function checkTourLinks() {
+  // Every "Learn more" in the guided tour must name a real WIKI entry --
+  // a dead id would silently open an unfiltered WIKI.
+  const ids = new Set(WIKI_ENTRIES.map((e) => e.id));
+  const bad = TOUR_STEPS.filter((st) => st.wiki && !ids.has(st.wiki)).map((st) => `${st.id} -> ${st.wiki}`);
+  if (bad.length) {
+    process.stderr.write(`Tour steps point at missing WIKI entries: ${bad.join(", ")}\n`);
+    process.exitCode = 1;
+  }
+}
+
 function main() {
+  checkTourLinks();
   installBrowserStubs();
   silenceUseLayoutEffectWarning();
 

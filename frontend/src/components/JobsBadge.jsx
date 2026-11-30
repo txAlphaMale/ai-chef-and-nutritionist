@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { useLlmStatus } from "../hooks/useLlmStatus";
 import { formatDuration } from "../utils/cookingText";
 
 const POLL_INTERVAL_MS = 2000;
@@ -34,6 +35,8 @@ export default function JobsBadge() {
     };
   }, []);
 
+  const llm = useLlmStatus(Boolean(snapshot && (snapshot.running || snapshot.queued)));
+
   if (!snapshot || (!snapshot.running && !snapshot.queued)) return null;
 
   const { running, queued, progress } = snapshot;
@@ -54,12 +57,21 @@ export default function JobsBadge() {
   }
 
   return (
-    <div className={`jobs-badge${progress && progress.over_typical ? " jobs-badge-over" : ""}`} role="status">
+    <div
+      className={`jobs-badge${progress && progress.over_typical ? " jobs-badge-over" : ""}${
+        llm?.state === "waiting" ? " jobs-badge-waiting" : ""
+      }`}
+      role="status"
+    >
       <span className="jobs-badge-spinner" aria-hidden="true" />
       <span>
         {running ? running.label : "Working..."}
         {etaText}
         {queued > 0 && ` · ${queued} more queued`}
+        {llm?.state === "waiting" && (
+          <span className="jobs-badge-llm"> · ⏳ {llm.message}</span>
+        )}
+        {llm?.state === "active" && <span className="jobs-badge-llm"> · ⚙ AI is generating</span>}
       </span>
     </div>
   );

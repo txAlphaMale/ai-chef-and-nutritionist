@@ -296,3 +296,29 @@ def _inline_refs(schema: dict) -> dict:
         return {key: resolve(value, seen) for key, value in node.items()}
 
     return resolve(schema)
+
+
+# --- Lab reports (2026-11-30) -------------------------------------------------
+
+
+class ExtractedLabRow(BaseModel):
+    """One result row copied out of a lab report exactly as printed.
+
+    Deliberately a COPY, not an interpretation: no unit conversion, no
+    canonical names, no choosing between columns. Mapping the label to an
+    analyte, reading the number, converting units and range-checking are
+    all done in Python (lab_parse_service), where they can be tested and
+    where a wrong answer is a bug rather than a hallucination."""
+
+    label: str
+    result: str  # the patient's OWN result, with any < or > qualifier, as printed
+    unit: str | None
+    reference_range: str | None
+    flag: str | None
+
+
+class ExtractedLabReport(BaseModel):
+    collected_date: str | None
+    # Bounded for the same reason ExtractedIngredientLines.blocks is: an
+    # unbounded array gives a small model no point at which to stop.
+    rows: list[ExtractedLabRow] = Field(max_length=60)

@@ -1,0 +1,11 @@
+Labcorp   Date Collected: 04/02/2026   Date Reported: 04/03/2026
+Lipid Panel With LDL/HDL Ratio
+Test                 Current Result and Flag     Previous Result and Date     Units       Reference Interval
+Cholesterol, Total   201 High                     185 01/10/2025               mg/dL       100 - 199
+Triglycerides        88                           102 01/10/2025               mg/dL       0 - 149
+HDL Cholesterol      61                           58 01/10/2025                mg/dL       >39
+VLDL Cholesterol Cal 18                           20 01/10/2025                mg/dL       5 - 40
+LDL Chol Calc (NIH)  122 High                     107 01/10/2025               mg/dL       0 - 99
+LDL/HDL Ratio        2.0                          1.8 01/10/2025                           0.0 - 3.2
+Apolipoprotein B     95                                                        mg/dL       <90
+Lipoprotein (a)      <10                                                       nmol/L      <75

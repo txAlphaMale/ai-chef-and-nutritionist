@@ -81,6 +81,13 @@ const GOOGLE_CALENDAR_CALLBACK_PATH = "/api/calendar/google/callback";
 const ICLOUD_CALENDAR_MANAGED_KEYS = ["icloud_calendar_calendar_href", "icloud_calendar_sync_enabled"];
 const ICLOUD_CALENDAR_CONFIG_KEYS = ["icloud_calendar_username", "icloud_calendar_app_password"];
 
+// Ollama treats "model" and "model:latest" as the same thing; the settings
+// store whichever the household typed, the server lists the tagged form.
+function resolveInstalledName(saved, installed) {
+  if (!saved || installed.includes(saved)) return saved;
+  return !saved.includes(":") && installed.includes(`${saved}:latest`) ? `${saved}:latest` : saved;
+}
+
 // Backlog B14 -- which generic (label/description/options-driven) setting
 // keys render in which sub-tab. Anything not listed here still renders
 // (a new setting added to settings_service.py without a bucket entry
@@ -88,6 +95,7 @@ const ICLOUD_CALENDAR_CONFIG_KEYS = ["icloud_calendar_username", "icloud_calenda
 const AI_MODEL_SETTING_KEYS = [
   "ollama_base_url",
   "ollama_chat_model",
+  "ollama_extraction_model",
   "ollama_vision_model",
   "ollama_embed_model",
   "ollama_num_ctx",
@@ -199,6 +207,12 @@ export default function SettingsPage() {
   }
 
   const [settings, setSettings] = useState([]);
+  // Models actually installed on the Ollama server (asked through the
+  // gateway). Drives the model dropdowns -- nobody should have to type a
+  // model name from memory. null = not loaded / server unreachable, in
+  // which case the field falls back to a plain text box.
+  const [llmModels, setLlmModels] = useState(null);
+  const [llmModelsLoading, setLlmModelsLoading] = useState(false);
   const [settingEdits, setSettingEdits] = useState({});
   const [settingSaving, setSettingSaving] = useState({});
   const [settingSaved, setSettingSaved] = useState({});
@@ -881,6 +895,19 @@ export default function SettingsPage() {
     );
   }
 
+  function loadLlmModels(refresh = false) {
+    setLlmModelsLoading(true);
+    api
+      .get(`/system/llm/models${refresh ? "?refresh=true" : ""}`)
+      .then((d) => setLlmModels(d.available ? d : null))
+      .catch(() => setLlmModels(null))
+      .finally(() => setLlmModelsLoading(false));
+  }
+
+  useEffect(() => {
+    if (activeTab === "ai") loadLlmModels();
+  }, [activeTab]);
+
   // Extracted so the AI/Integrations/Preferences tabs can all render the
   // same generic settings-row shape without duplicating this block three
   // times (backlog B14's whole point was less repetition, not more).
@@ -889,7 +916,35 @@ export default function SettingsPage() {
       <div className="settings-row" key={spec.key}>
         <label>
           {spec.label}
-          {spec.options ? (
+          {llmModels && llmModels.options?.[spec.key] ? (
+            // Model settings: pick from what Ollama really has. The saved
+            // value stays selectable even if it is no longer installed, so
+            // opening this page never silently changes a working config.
+            // "bge-m3" and "bge-m3:latest" are the same model to Ollama.
+            <select
+              value={settingEdits[spec.key] ?? resolveInstalledName(spec.value, llmModels.options[spec.key])}
+              onChange={(e) => setSettingEdits((prev) => ({ ...prev, [spec.key]: e.target.value }))}
+            >
+              {spec.key === "ollama_extraction_model" && <option value="">(use the chat model)</option>}
+              {[
+                ...(spec.value && !llmModels.options[spec.key].includes(resolveInstalledName(spec.value, llmModels.options[spec.key]))
+                  ? [spec.value]
+                  : []),
+                ...llmModels.options[spec.key],
+              ].map((name) => {
+                const m = llmModels.models.find((x) => x.name === name);
+                const detail = m
+                  ? ` -- ${[m.parameters, m.size_gb ? `${m.size_gb} GB` : null].filter(Boolean).join(", ")}`
+                  : " (not installed)";
+                return (
+                  <option key={name} value={name}>
+                    {name}
+                    {detail}
+                  </option>
+                );
+              })}
+            </select>
+          ) : spec.options ? (
             // A setting with a fixed, enumerated set of valid values
             // (e.g. default_unit_system) gets a <select>, not a
             // free-text box whose accepted values are unknowable.
@@ -1065,6 +1120,14 @@ export default function SettingsPage() {
             <p className="hint">
               Ollama connection and which model handles chat/meal-planning vs. vision (photo/receipt) tasks. Stored
               in the database, not <code>.env</code> -- changes take effect on the next request, no rebuild needed.
+            </p>
+            <p className="hint">
+              {llmModels
+                ? `${llmModels.models.length} models found on the Ollama server (via the configured base URL).`
+                : "Could not list models from the Ollama server, so model names are typed instead -- check the base URL."}{" "}
+              <button type="button" className="btn-link" onClick={() => loadLlmModels(true)} disabled={llmModelsLoading}>
+                {llmModelsLoading ? "Refreshing..." : "Refresh model list"}
+              </button>
             </p>
             {loading ? <p>Loading...</p> : settingsByTab.ai.map(renderSettingRow)}
           </div>
