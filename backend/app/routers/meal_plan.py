@@ -20,6 +20,7 @@ from app.models import FoodLogEntry, GroceryListItem, HouseholdMember, Inventory
 from app.schemas.jobs import JobEnqueuedResponse
 from app.schemas.meal_plan import (
     DietQualityScoreResponse,
+    ExternalPlanImportRequest,
     GroceryListItemCreate,
     GroceryListItemRead,
     GroceryListItemUpdate,
@@ -42,6 +43,7 @@ from app.services import (
     cost_service,
     diet_quality_service,
     dri_service,
+    external_plan_service,
     food_log_service,
     google_calendar_service,
     icloud_calendar_service,
@@ -336,6 +338,33 @@ def generate_meal_plan(payload: MealPlanGenerateRequest):
 
     job_id, created = job_queue.enqueue("meal_plan_generate", "Meal plan generation", _run)
     return JobEnqueuedResponse(job_id=job_id, created=created)
+
+
+@router.post("/import-external", response_model=MealPlanGenerateResponse)
+def import_external_plan(payload: ExternalPlanImportRequest, db: Session = Depends(get_db)):
+    """Preview a plan another assistant wrote in Chef's "chef_plan" format.
+    No AI call and nothing saved: the result has the same shape as a generated
+    plan, so the same review screen, allergen check and POST /api/meal-plans
+    confirm apply. A plan with no week_start needs `week_start_date`."""
+    try:
+        entries, week_start, warnings = external_plan_service.parse_external_plan(
+            db, payload.text, payload.week_start_date
+        )
+    except external_plan_service.ImportFormatError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    week_start = payload.week_start_date or week_start
+    if week_start is None:
+        raise HTTPException(status_code=400, detail="The plan has no week_start; choose the week to import it into.")
+    entries = meal_plan_service.attach_restriction_warnings(db, entries)
+    household = meal_plan_service.get_household_preferences(db)
+    plan = MealPlanCreate(
+        week_start_date=week_start,
+        household_size_snapshot=(household.household_size if household else 2),
+        kitchen_profile_id=None,
+        status="draft",
+        entries=entries,
+    )
+    return MealPlanGenerateResponse(plan=plan, raw_model_output=payload.text[:2000], import_warnings=warnings)
 
 
 @router.get("", response_model=list[MealPlanRead])

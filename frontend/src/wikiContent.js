@@ -974,6 +974,55 @@ export const WIKI_ENTRIES = [
     ],
   },
   {
+    id: "external-plan",
+    category: "Meal planning",
+    title: "Planning with Gemini (or another assistant)",
+    body: [
+      {
+        type: "p",
+        text:
+          "If someone in the household plans meals with Gemini, ChatGPT or similar, Chef can give that assistant " +
+          "the household's real situation and take its plan back. Meal Plan > **Plan with another assistant**.",
+      },
+      {
+        type: "steps",
+        items: [
+          "**Copy household brief.** Chef builds a text brief: your restrictions first (gluten especially, as hard " +
+            "rules), each person's eating targets, what is in the pantry and expiring, this week's plan, and the exact " +
+            "reply format. Paste it into the assistant as your first message.",
+          "Ask the assistant for a week's plan. It has been told to answer with one JSON block Chef can read.",
+          "Paste the reply into the box and press **Preview import**. You get the same review screen as a " +
+            "generated plan; nothing is saved until you confirm.",
+        ],
+      },
+      {
+        type: "p",
+        text:
+          "**How the import treats it.** No AI is involved in reading it. Each title is matched to a recipe you " +
+          "already have (only when exactly one fits -- two close matches are not guessed between); otherwise, if " +
+          "ingredients were given it becomes a proposed new recipe, and if not the title is kept in the slot's " +
+          "notes. Per-person adjustments become \"Per person -- Name: ...\" notes. **Every ingredient is checked " +
+          "against your restrictions**, and any \"gluten-free\" style claim the assistant makes about a recipe is " +
+          "discarded -- Chef never accepts that on another system's say-so.",
+      },
+      {
+        type: "note",
+        text:
+          "**Privacy.** The brief is plain text you copy yourself; Chef sends nothing anywhere. It includes " +
+          "pantry item names and expiry dates, but no prices. Lab information is excluded unless you tick the " +
+          "box, and then it lists only which tests are out of range, never the numbers. Whatever you paste goes " +
+          "to that assistant's provider under your account.",
+      },
+      {
+        type: "note",
+        text:
+          "If you also share Chef's Google Calendar with someone, give them **view-only** access. Chef pushes to " +
+          "it one way and treats itself as the source of truth, so edits made in the calendar are not read back " +
+          "and would be overwritten by the next resync.",
+      },
+    ],
+  },
+  {
     id: "member-targets",
     category: "Meal planning",
     title: "Per-person eating targets (one household, different diets)",

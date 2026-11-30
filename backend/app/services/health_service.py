@@ -197,6 +197,36 @@ def out_of_range_summary(latest: dict, sex: str | None) -> str:
     return text
 
 
+def out_of_range_labels(db: Session) -> dict[str, list[str]]:
+    """{member name: ["LDL cholesterol (high)", ...]} -- WHICH tests are outside
+    their typical range and in which direction, with NO values, dates or
+    units. For text that leaves this app (the Gemini brief), where the numbers
+    themselves should stay a deliberate choice."""
+    out: dict[str, list[str]] = {}
+    for member in db.query(HouseholdMember).all():
+        entries = (
+            db.query(HealthMetricEntry)
+            .filter_by(household_member_id=member.id)
+            .order_by(HealthMetricEntry.entry_date.desc())
+            .all()
+        )
+        if not entries:
+            continue
+        latest = _latest_value_per_metric([_entry_value_dict(e) for e in entries])
+        labels = []
+        for m in health_metrics.METRICS:
+            status = health_metrics.metric_status(m.key, latest.get(m.key), member.sex)
+            if status in ("low", "high"):
+                labels.append(f"{m.label} ({status})")
+        if health_metrics.lpa_status(latest.get("lpa_value"), latest.get("lpa_unit")) == "high":
+            labels.append("Lipoprotein(a) (high)")
+        if health_metrics.bp_status(latest.get("blood_pressure_systolic"), latest.get("blood_pressure_diastolic")) == "high":
+            labels.append("Blood pressure (high)")
+        if labels:
+            out[member.name] = labels
+    return out
+
+
 def build_health_context_summary(db: Session) -> str:
     members = db.query(HouseholdMember).all()
     lines = []

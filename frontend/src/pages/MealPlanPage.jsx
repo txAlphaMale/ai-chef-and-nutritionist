@@ -58,6 +58,14 @@ export default function MealPlanPage() {
   const generating = generateJob.busy;
 
   const [preview, setPreview] = useState(null); // { entries: [...], meta: {...} }
+  // Plans from another assistant (Gemini etc.): copy Chef's brief out, paste its JSON reply back in.
+  const [showExternal, setShowExternal] = useState(false);
+  const [externalText, setExternalText] = useState("");
+  const [externalBusy, setExternalBusy] = useState(false);
+  const [externalError, setExternalError] = useState(null);
+  const [briefHealthFlags, setBriefHealthFlags] = useState(false);
+  const [briefCopied, setBriefCopied] = useState(null);
+  const [importWarnings, setImportWarnings] = useState([]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
 
@@ -136,10 +144,10 @@ export default function MealPlanPage() {
 
   // Runs once the enqueued generation job finishes -- builds the same
   // editable preview shape the old synchronous handler built inline.
-  useEffect(() => {
-    if (!generateJob.result) return;
-    const result = generateJob.result;
-    setPreview({
+  // The editable review state for a plan preview -- from a generation job
+  // OR from an imported plan, so both go through the same review step.
+  function previewFromResult(result) {
+    return {
       meta: {
         week_start_date: result.plan.week_start_date,
         household_size_snapshot: result.plan.household_size_snapshot,
@@ -168,10 +176,52 @@ export default function MealPlanPage() {
         leftover_of_day_of_week: e.leftover_of_day_of_week ?? null,
         leftover_of_meal_type: e.leftover_of_meal_type ?? null,
       })),
-    });
+    };
+  }
+
+  useEffect(() => {
+    if (!generateJob.result) return;
+    setPreview(previewFromResult(generateJob.result));
     generateJob.clear();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [generateJob.result]);
+
+  async function copyBrief() {
+    setBriefCopied(null);
+    try {
+      const { text } = await api.get(`/system/gemini-brief?include_health_flags=${briefHealthFlags}`);
+      try {
+        await navigator.clipboard.writeText(text);
+        setBriefCopied("Copied. Paste it into Gemini (or any assistant) as your first message.");
+      } catch {
+        // Clipboard needs a secure context; fall back to showing the text to copy by hand.
+        setExternalText("");
+        window.prompt("Copy this brief (Ctrl+C), then paste it into the assistant:", text);
+        setBriefCopied("Brief shown for manual copy.");
+      }
+    } catch (e) {
+      setBriefCopied(`Could not build the brief: ${e.message}`);
+    }
+  }
+
+  async function handleExternalImport(e) {
+    e.preventDefault();
+    setExternalError(null);
+    setImportWarnings([]);
+    setExternalBusy(true);
+    try {
+      const result = await api.post("/meal-plans/import-external", {
+        text: externalText,
+        week_start_date: weekStartDate || null,
+      });
+      setPreview(previewFromResult(result));
+      setImportWarnings(result.import_warnings || []);
+    } catch (err) {
+      setExternalError(err.message);
+    } finally {
+      setExternalBusy(false);
+    }
+  }
 
   function updatePreviewEntry(index, field, value) {
     setPreview((p) => ({ ...p, entries: p.entries.map((e, i) => (i === index ? { ...e, [field]: value } : e)) }));
@@ -376,9 +426,82 @@ export default function MealPlanPage() {
         </div>
       )}
 
+      <div className="card">
+        <div className="page-toolbar">
+          <h3 className="u-no-margin">
+            Plan with another assistant (Gemini, etc.)
+            <InfoTip label="Plan with another assistant" wikiEntry="external-plan">
+              Copy a brief of your household (restrictions first) into Gemini, ask it for a plan, and paste its
+              reply here. You review everything before it is saved, and every ingredient is checked against your
+              restrictions.
+            </InfoTip>
+          </h3>
+          <button type="button" className="btn-link" onClick={() => setShowExternal((v) => !v)}>
+            {showExternal ? "Hide" : "Show"}
+          </button>
+        </div>
+        {showExternal && (
+          <>
+            <ol className="hint">
+              <li>Copy the brief and paste it into the assistant as your first message.</li>
+              <li>Ask it for a week's plan. It is told to answer in a format Chef can read.</li>
+              <li>Paste its reply below and press Preview. Nothing is saved until you confirm.</li>
+            </ol>
+            <div className="form-row">
+              <button type="button" className="btn btn-secondary" onClick={copyBrief}>
+                Copy household brief
+              </button>
+              <label className="inline-check">
+                <input
+                  type="checkbox"
+                  checked={briefHealthFlags}
+                  onChange={(e) => setBriefHealthFlags(e.target.checked)}
+                />
+                Include which lab tests are out of range (no numbers)
+              </label>
+            </div>
+            {briefHealthFlags && (
+              <p className="hint">
+                This adds test names such as &quot;LDL cholesterol (high)&quot; to the text you paste, so it goes
+                wherever you paste it (for Gemini, to Google under that account). Leave it off unless everyone
+                the brief covers is comfortable with that.
+              </p>
+            )}
+            {briefCopied && <p className="hint">{briefCopied}</p>}
+            <form onSubmit={handleExternalImport}>
+              <label>
+                The assistant&apos;s reply
+                <textarea
+                  rows={6}
+                  placeholder='{"chef_plan": 1, "week_start": "2026-12-07", "entries": [ ... ]}'
+                  value={externalText}
+                  onChange={(e) => setExternalText(e.target.value)}
+                />
+              </label>
+              <p className="hint">Imports into the week starting {weekStartDate} (set above in the generate form).</p>
+              <div className="form-actions">
+                <button className="btn btn-primary" type="submit" disabled={externalBusy || externalText.trim().length < 2}>
+                  {externalBusy ? "Reading..." : "Preview import"}
+                </button>
+              </div>
+              {externalError && <p className="error-text">{externalError}</p>}
+            </form>
+          </>
+        )}
+      </div>
+
       {preview && (
         <div className="card">
           <h3>Review generated plan</h3>
+          {importWarnings.length > 0 && (
+            <div>
+              {importWarnings.map((w) => (
+                <p key={w} className="hint bloodwork-warning">
+                  ⚠ {w}
+                </p>
+              ))}
+            </div>
+          )}
           <p className="hint">
             Swap any slot to a different catalog recipe, adjust servings, or leave the AI's proposed new
             recipe as-is. Nothing is saved until you confirm below.

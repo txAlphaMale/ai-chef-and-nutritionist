@@ -231,6 +231,14 @@ class MealPlanRead(MealPlanBase):
 class MealPlanGenerateResponse(BaseModel):
     plan: MealPlanCreate
     raw_model_output: str
+    # Set only by the external-plan import: things the importer skipped or
+    # could not match, shown above the review step.
+    import_warnings: list[str] = Field(default_factory=list)
+
+
+class ExternalPlanImportRequest(BaseModel):
+    text: str = Field(min_length=2, max_length=200_000)
+    week_start_date: date | None = None
 
 
 class DayNutritionTotals(BaseModel):

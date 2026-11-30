@@ -512,6 +512,19 @@ per person, floor when data is missing: can hide an overage, never invent one) f
 `net_carb_checks` on the nutrition summary and the panel. Not built: a per-person servings/portion model
 (the summary still assumes one serving of every meal each), seasonal rules, per-person meal times.
 
+## Gemini / external-assistant bridge (2026-11-30)
+
+No API link (a consumer Gemini subscription is not API access); copy and paste only.
+`gemini_brief_service.build_brief` -> `GET /api/system/gemini-brief`: restrictions first as hard rules,
+per-member targets, pantry NAMES + expiry (no prices), current plan, and the `chef_plan` reply format.
+Health is excluded by default; opt-in lists only "test (high/low)" via `health_service.out_of_range_labels`
+(never values). `external_plan_service.parse_external_plan` -> `POST /api/meal-plans/import-external`:
+deterministic, no model; returns the same shape as `/generate` so the existing review step, allergen
+check and `POST /api/meal-plans` confirm are reused. Title matching only accepts a single exact/>=0.8
+Jaccard match (ambiguity is never guessed); unmatched + ingredients -> proposed new recipe
+(source `ai_generated`, absence-claim tags stripped by `coerce_recipe_fields`). Calendar: share Chef's
+Google Calendar view-only (one-way push; edits are not read back).
+
 ## Guided tour and WIKI
 
 `components/GuidedTour.jsx` + `tourSteps.js` (data-driven; `data-tour` attributes on the nav links;

@@ -22,6 +22,7 @@ from app.schemas.system import PromptUpdate, SettingUpdate
 from app.services import (
     backup_service,
     dashboard_service,
+    gemini_brief_service,
     google_calendar_service,
     icloud_calendar_service,
     llm_gate_service,
@@ -66,6 +67,14 @@ def llm_status(db: Session = Depends(get_db)):
     """Is Chef's AI request waiting on the GPU, or running? Cheap; polled
     by the header badge only while a job is in flight."""
     return llm_gate_service.get_status(db)
+
+
+@router.get("/gemini-brief")
+def gemini_brief(include_health_flags: bool = False, db: Session = Depends(get_db)):
+    """Plain text to paste into another assistant (see gemini_brief_service).
+    Nothing is sent anywhere. Lab results are excluded unless asked for, and
+    then only as "which tests are out of range", never values."""
+    return {"text": gemini_brief_service.build_brief(db, include_health_flags=include_health_flags)}
 
 
 def _prompt_view(prompt_key: str, row: SystemPrompt | None) -> dict:
