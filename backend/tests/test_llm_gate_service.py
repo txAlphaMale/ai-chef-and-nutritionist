@@ -59,3 +59,9 @@ def test_vision_options_require_vision():
 
 def test_embed_options():
     assert "bge-m3" in g.model_options_for("ollama_embed_model", MODELS)
+
+
+def test_ocr_only_models_are_not_offered_as_chat_models_but_are_for_vision():
+    models = [*MODELS, {"name": "glm-ocr:latest", "capabilities": ["completion", "vision", "tools"]}]
+    assert "glm-ocr:latest" not in g.model_options_for("ollama_chat_model", models)
+    assert "glm-ocr:latest" in g.model_options_for("ollama_vision_model", models)

@@ -213,6 +213,11 @@ export default function ChatWidget() {
   const [open, setOpen] = useState(false);
   const [sessionId] = useState(getOrCreateSessionId);
   const [messages, setMessages] = useState([]); // ChatMessageRead[]
+  // The message just sent, shown as soon as you press Send. The server only
+  // returns it together with the reply, so without this the transcript looks
+  // empty (and the text you typed has vanished) for the whole time the
+  // request waits for the GPU.
+  const [pendingMessage, setPendingMessage] = useState(null);
   const [input, setInput] = useState("");
   const [error, setError] = useState(null);
   const sendJob = useBackgroundJob(`chef.job.chat.${sessionId}`);
@@ -257,11 +262,14 @@ export default function ChatWidget() {
     if (!message || busy) return;
     setInput("");
     setError(null);
+    setPendingMessage(message);
     try {
       const enqueued = await api.post("/chat/messages", { session_id: sessionId, message });
       sendJob.poll(enqueued.job_id);
     } catch (e) {
       setError(e.message);
+      setPendingMessage(null);
+      setInput(message); // give the text back so nothing typed is lost
     }
   }
 
@@ -274,6 +282,7 @@ export default function ChatWidget() {
   useEffect(() => {
     if (!sendJob.result) return;
     setMessages((prev) => [...prev, sendJob.result.user_message, sendJob.result.assistant_message]);
+    setPendingMessage(null);
     sendJob.clear();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sendJob.result]);
@@ -281,6 +290,8 @@ export default function ChatWidget() {
   useEffect(() => {
     if (sendJob.error) {
       setError(sendJob.error);
+      if (pendingMessage) setInput(pendingMessage);
+      setPendingMessage(null);
       sendJob.clear();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -332,7 +343,7 @@ export default function ChatWidget() {
           </p>
           <div className="chat-widget-history" ref={scrollRef}>
             {!historyLoaded && <p className="empty-state">Loading history...</p>}
-            {historyLoaded && messages.length === 0 && (
+            {historyLoaded && messages.length === 0 && !pendingMessage && (
               <p className="empty-state">No messages yet -- say hello!</p>
             )}
             {messages.map((m) => (
@@ -358,6 +369,11 @@ export default function ChatWidget() {
                 )}
               </div>
             ))}
+            {pendingMessage && (
+              <div className="chat-msg chat-msg-user">
+                <strong>You:</strong> {pendingMessage}
+              </div>
+            )}
           </div>
           {error && <p className="error-text">{error}</p>}
           {busy && llm?.state === "waiting" && <p className="hint">⏳ {llm.message}. Your message will run next.</p>}

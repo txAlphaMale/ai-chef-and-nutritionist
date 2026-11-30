@@ -213,6 +213,7 @@ export default function SettingsPage() {
   // which case the field falls back to a plain text box.
   const [llmModels, setLlmModels] = useState(null);
   const [llmModelsLoading, setLlmModelsLoading] = useState(false);
+  const [llmModelsRefreshed, setLlmModelsRefreshed] = useState(null);
   const [settingEdits, setSettingEdits] = useState({});
   const [settingSaving, setSettingSaving] = useState({});
   const [settingSaved, setSettingSaved] = useState({});
@@ -897,9 +898,13 @@ export default function SettingsPage() {
 
   function loadLlmModels(refresh = false) {
     setLlmModelsLoading(true);
+    setLlmModelsRefreshed(null);
     api
       .get(`/system/llm/models${refresh ? "?refresh=true" : ""}`)
-      .then((d) => setLlmModels(d.available ? d : null))
+      .then((d) => {
+        setLlmModels(d.available ? d : null);
+        if (refresh) setLlmModelsRefreshed(d.available ? `Refreshed -- ${d.models.length} models.` : "Could not reach the server.");
+      })
       .catch(() => setLlmModels(null))
       .finally(() => setLlmModelsLoading(false));
   }
@@ -1128,6 +1133,7 @@ export default function SettingsPage() {
               <button type="button" className="btn-link" onClick={() => loadLlmModels(true)} disabled={llmModelsLoading}>
                 {llmModelsLoading ? "Refreshing..." : "Refresh model list"}
               </button>
+              {llmModelsRefreshed && <strong> {llmModelsRefreshed}</strong>}
             </p>
             {loading ? <p>Loading...</p> : settingsByTab.ai.map(renderSettingRow)}
           </div>

@@ -157,12 +157,20 @@ MODEL_SETTING_NEEDS = {
 }
 
 
+# Document-OCR models report "completion" like a chat model but only emit
+# transcribed text; offering one as the chat model is a trap. (They are
+# still offered for the vision setting.)
+_OCR_MARKERS = ("ocr",)
+
+
 def model_options_for(key: str, models: list[dict]) -> list[str]:
     need = MODEL_SETTING_NEEDS.get(key)
     if need is None:
         return []
     keep = []
     for m in models:
+        if need == "completion" and any(t in m["name"].lower() for t in _OCR_MARKERS):
+            continue
         caps = m.get("capabilities") or []
         is_embed = "embedding" in caps
         if not caps or need in caps:
