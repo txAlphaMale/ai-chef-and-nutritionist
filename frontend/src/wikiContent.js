@@ -974,6 +974,45 @@ export const WIKI_ENTRIES = [
     ],
   },
   {
+    id: "member-targets",
+    category: "Meal planning",
+    title: "Per-person eating targets (one household, different diets)",
+    body: [
+      {
+        type: "p",
+        text:
+          "Households rarely eat identically: one person may be strict low-carb while another follows an " +
+          "LDL-lowering pattern. On Health > Household, edit a member and open **Eating targets** to give them " +
+          "their own **eating pattern**, a **daily net-carb limit** (total carbohydrate minus fiber, in grams), and " +
+          "a note on **what they eat differently**. Leave it blank to follow the household setting.",
+      },
+      {
+        type: "p",
+        text:
+          "When generating a week, Chef tells the planner about each person's targets and asks for **one shared " +
+          "main dish wherever it can satisfy everyone**, with the smallest per-person adjustment (a different " +
+          "side, topping, or portion) where it cannot. Those adjustments appear in the meal's notes as " +
+          "\"Per person -- Name: ...\" rather than as two separate meals.",
+      },
+      {
+        type: "p",
+        text:
+          "**Net-carb check.** In the meal plan's nutrition summary, anyone with a limit gets a day-by-day line " +
+          "showing net carbs against it. The figure is per person from the same numbers as the table above, " +
+          "so a day with meals that have no nutrition data is shown as **\"at least\"** -- missing data can hide " +
+          "an overage but never invents one. It assumes each person eats one serving of every planned meal, so a " +
+          "person who skips a meal or takes a half portion will differ.",
+      },
+      {
+        type: "note",
+        text:
+          "These are eating preferences and limits you set, not medical advice. A strict low-carb pattern can " +
+          "raise saturated fat intake; if someone in the household is also working on LDL cholesterol, talk to " +
+          "their clinician about how the two fit together.",
+      },
+    ],
+  },
+  {
     id: "grocery-list",
     category: "Meal planning",
     title: "The grocery list, and what it leaves out",

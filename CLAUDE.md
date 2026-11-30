@@ -500,6 +500,18 @@ Free-text "ask a 9B model for JSON and do the unit math" was replaced:
 - Not built: manual-entry inputs for the new metrics (import and API only), per-person access
   control, whole-database encryption (SQLCipher) -- column-level was chosen as portable and testable.
 
+## Per-member eating targets (2026-11-30)
+
+`HouseholdMember.dietary_pattern / net_carb_limit_g / diet_notes` (migration `d5b2f8a1c7e3`, all
+nullable = follow the household). `dietary_pattern_service` now holds a `keto` preset and the
+per-member prompt section (`member_targets_for_prompt` / `format_member_targets_section`): omitted
+entirely when nobody has individual targets, so existing households send an unchanged prompt. The model
+returns optional `person_variants` per entry, folded into `notes` ("Per person -- Name: ...") by
+`fold_person_variants` -- deliberately no new entry column. `compute_net_carb_checks` (net = carbs - fiber,
+per person, floor when data is missing: can hide an overage, never invent one) feeds
+`net_carb_checks` on the nutrition summary and the panel. Not built: a per-person servings/portion model
+(the summary still assumes one serving of every meal each), seasonal rules, per-person meal times.
+
 ## Guided tour and WIKI
 
 `components/GuidedTour.jsx` + `tourSteps.js` (data-driven; `data-tour` attributes on the nav links;

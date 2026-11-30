@@ -145,6 +145,33 @@ export default function NutritionSummaryPanel({ planId, refreshKey }) {
             </table>
           </div>
 
+          {(summary.net_carb_checks || []).map((chk) => (
+            <div key={chk.member_id} className="net-carb-check">
+              <h4>
+                {chk.name}: net carbs vs. the {chk.limit_g} g daily limit
+              </h4>
+              <p className="hint">
+                Total carbohydrate minus fiber, per person, from the same figures as the table above. A day marked
+                &quot;at least&quot; has meals without nutrition data, so the real number is higher.
+              </p>
+              <ul className="net-carb-days">
+                {chk.days.map((d) => (
+                  <li key={d.day_of_week} className={d.over ? "net-carb-over" : undefined}>
+                    <strong>{DAY_NAMES[d.day_of_week].slice(0, 3)}</strong>{" "}
+                    {d.net_carbs_g == null ? (
+                      <span className="hint">no data</span>
+                    ) : (
+                      <>
+                        {d.incomplete ? "at least " : ""}
+                        {d.net_carbs_g} g {d.over ? "-- over the limit" : ""}
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+
           {summary.member_targets.length > 0 && (
             <>
               <h4>Daily targets</h4>

@@ -3580,3 +3580,22 @@ tr.urgency-low td {
   gap: var(--spacing-2);
   margin-bottom: var(--spacing-3);
 }
+
+.member-diet-fieldset {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  margin: var(--spacing-3) 0;
+  padding: var(--spacing-3);
+}
+
+.net-carb-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2) var(--spacing-3);
+  list-style: none;
+  padding: 0;
+}
+
+.net-carb-over {
+  color: var(--color-danger);
+}

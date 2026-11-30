@@ -747,7 +747,8 @@ def get_meal_plan_nutrition_summary(
     summary = food_log_service.build_intake_summary(db, plan, tz_offset_minutes=tz_offset_minutes)
 
     member_targets = []
-    for member in db.query(HouseholdMember).order_by(HouseholdMember.name).all():
+    all_members = db.query(HouseholdMember).order_by(HouseholdMember.name).all()
+    for member in all_members:
         targets, missing = dri_service.compute_member_daily_targets(db, member)
         member_targets.append(
             MemberDailyTarget(member_id=member.id, name=member.name, daily_targets=targets, missing_fields=missing)
@@ -759,6 +760,7 @@ def get_meal_plan_nutrition_summary(
         member_targets=member_targets,
         logged_days=summary["logged_days"],
         planned_days=summary["planned_days"],
+        net_carb_checks=meal_plan_service.compute_net_carb_checks(summary["days"], all_members),
     )
 
 

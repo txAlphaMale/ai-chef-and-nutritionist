@@ -106,6 +106,16 @@ class HouseholdMember(Base, TimestampMixin):
     age: Mapped[int | None] = mapped_column(Integer, nullable=True)
     height_cm: Mapped[float | None] = mapped_column(Float, nullable=True)
     sex: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Per-person eating targets (2026-11-30). A household eats together but
+    # not identically: one member may be strict low-carb while another
+    # follows an LDL-lowering pattern. NULL = follow the household setting.
+    # dietary_pattern is a key from dietary_pattern_service.DIETARY_PATTERNS.
+    dietary_pattern: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    # Daily NET carbs (total carbohydrate minus fiber), grams. A limit the
+    # planner is told about and the nutrition summary checks against.
+    net_carb_limit_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Free text: "eats apples, honey and sweetened yogurt", "no dairy at night"...
+    diet_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     # sedentary | light | moderate | active
     activity_level: Mapped[str | None] = mapped_column(String(30), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)

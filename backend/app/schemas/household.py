@@ -94,6 +94,17 @@ class HouseholdMemberBase(BaseModel):
     sex: str | None = None
     activity_level: str | None = None  # sedentary | light | moderate | active
     notes: str | None = None
+    # Per-person eating targets; NULL = follow the household setting.
+    dietary_pattern: str | None = None
+    net_carb_limit_g: float | None = Field(default=None, ge=0, le=500)
+    diet_notes: str | None = None
+
+    @field_validator("dietary_pattern")
+    @classmethod
+    def _validate_member_pattern(cls, v: str | None) -> str | None:
+        if v is not None and v not in DIETARY_PATTERN_KEYS:
+            raise ValueError(f"Unknown dietary pattern: {v}")
+        return v
 
 
 class HouseholdMemberCreate(HouseholdMemberBase):
@@ -108,6 +119,16 @@ class HouseholdMemberUpdate(BaseModel):
     sex: str | None = None
     activity_level: str | None = None
     notes: str | None = None
+    dietary_pattern: str | None = None
+    net_carb_limit_g: float | None = Field(default=None, ge=0, le=500)
+    diet_notes: str | None = None
+
+    @field_validator("dietary_pattern")
+    @classmethod
+    def _validate_member_pattern(cls, v: str | None) -> str | None:
+        if v is not None and v not in DIETARY_PATTERN_KEYS:
+            raise ValueError(f"Unknown dietary pattern: {v}")
+        return v
 
 
 class HouseholdMemberRead(HouseholdMemberBase):

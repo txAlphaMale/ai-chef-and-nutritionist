@@ -25,7 +25,17 @@ const HEALTH_TAB_STORAGE_KEY = "chefHealthTab";
 // it is entered and nothing would ever say so -- it quietly skews the DRI
 // targets that are the whole reason this is collected. The API still
 // RETURNS `age`, computed from the birth date, for display.
-const emptyMemberForm = { name: "", birth_date: "", height_cm: "", sex: "", activity_level: "", notes: "" };
+const emptyMemberForm = {
+  name: "",
+  birth_date: "",
+  height_cm: "",
+  sex: "",
+  activity_level: "",
+  notes: "",
+  dietary_pattern: "",
+  net_carb_limit_g: "",
+  diet_notes: "",
+};
 const emptyMetricForm = {
   entry_date: todayIso(),
   weight_lbs: "",
@@ -248,6 +258,10 @@ export default function HealthPage({ initialTab = null } = {}) {
       sex: memberForm.sex || null,
       activity_level: memberForm.activity_level || null,
       notes: memberForm.notes || null,
+      // Per-person eating targets; blank = follow the household setting.
+      dietary_pattern: memberForm.dietary_pattern || null,
+      net_carb_limit_g: memberForm.net_carb_limit_g === "" ? null : Number(memberForm.net_carb_limit_g),
+      diet_notes: memberForm.diet_notes || null,
     };
     const saved = editingMemberId
       ? await api.patch(`/household/members/${editingMemberId}`, payload)
@@ -270,6 +284,9 @@ export default function HealthPage({ initialTab = null } = {}) {
       sex: member.sex || "",
       activity_level: member.activity_level || "",
       notes: member.notes || "",
+      dietary_pattern: member.dietary_pattern || "",
+      net_carb_limit_g: member.net_carb_limit_g ?? "",
+      diet_notes: member.diet_notes || "",
     });
     setShowMemberForm(true);
   }
@@ -816,6 +833,53 @@ export default function HealthPage({ initialTab = null } = {}) {
                 </select>
               </label>
             </div>
+            <fieldset className="member-diet-fieldset">
+              <legend>
+                Eating targets (optional)
+                <InfoTip label="Eating targets" wikiEntry="member-targets">
+                  Use these when someone in the household eats differently from the rest -- strict low-carb, say.
+                  The planner shares one main meal where it can and adds small per-person adjustments where it
+                  cannot. Leave blank to follow the household setting.
+                </InfoTip>
+              </legend>
+              <div className="form-row">
+                <label>
+                  Eating pattern
+                  <select
+                    value={memberForm.dietary_pattern}
+                    onChange={(e) => setMemberForm((f) => ({ ...f, dietary_pattern: e.target.value }))}
+                  >
+                    <option value="">follow the household setting</option>
+                    {patternOptions.patterns.map((p) => (
+                      <option key={p.key} value={p.key}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Daily net-carb limit (g)
+                  <input
+                    type="number"
+                    min="0"
+                    max="500"
+                    step="any"
+                    placeholder="none"
+                    value={memberForm.net_carb_limit_g}
+                    onChange={(e) => setMemberForm((f) => ({ ...f, net_carb_limit_g: e.target.value }))}
+                  />
+                </label>
+              </div>
+              <label>
+                What this person eats differently
+                <textarea
+                  rows={2}
+                  placeholder="e.g. keeps apples, honey and sweetened yogurt; no dairy at night"
+                  value={memberForm.diet_notes}
+                  onChange={(e) => setMemberForm((f) => ({ ...f, diet_notes: e.target.value }))}
+                />
+              </label>
+            </fieldset>
             <div className="form-actions">
               <button className="btn btn-primary" type="submit">
                 {editingMemberId ? "Save changes" : "Add member"}
@@ -842,6 +906,16 @@ export default function HealthPage({ initialTab = null } = {}) {
                   {m.age != null ? `${m.age}y` : ""} {m.height_cm ? `${m.height_cm}cm` : ""}{" "}
                   {m.activity_level || ""}
                   {!m.birth_date && m.age != null && " (age entered directly -- edit to add a birth date)"}
+                  {(m.dietary_pattern || m.net_carb_limit_g != null) && (
+                    <span className="tag">
+                      {[
+                        patternOptions.patterns.find((p) => p.key === m.dietary_pattern)?.label,
+                        m.net_carb_limit_g != null ? `<${m.net_carb_limit_g} g net carbs/day` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  )}
                 </span>
                 <button className="btn-link" onClick={() => startEditingMember(m)}>
                   Edit

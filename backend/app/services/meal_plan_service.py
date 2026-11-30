@@ -18,7 +18,15 @@ from datetime import timedelta
 from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 
-from app.models import FoodLogEntry, HouseholdPreferences, InventoryItem, KitchenProfile, MealPlan, Recipe
+from app.models import (
+    FoodLogEntry,
+    HouseholdMember,
+    HouseholdPreferences,
+    InventoryItem,
+    KitchenProfile,
+    MealPlan,
+    Recipe,
+)
 from app.models.base import utc_now
 from app.schemas.ai_extraction import ExtractedMealPlan, schema_of
 from app.services import (
@@ -239,6 +247,10 @@ def gather_generation_context(
         # to run. None when no preset is selected.
         "dietary_pattern_guidance": dietary_pattern_service.get_pattern_guidance(
             household.dietary_pattern if household else None
+        ),
+        "member_targets": dietary_pattern_service.member_targets_for_prompt(
+            db.query(HouseholdMember).order_by(HouseholdMember.name).all(),
+            household.dietary_pattern if household else None,
         ),
         "indulgence_frequency": (household.indulgence_frequency if household else "weekly") or "weekly",
         "max_prep_time_minutes": household.max_prep_time_minutes if household else None,
@@ -540,7 +552,8 @@ def build_generation_prompt(context: dict) -> str:
         household_size=context.get("household_size", 2),
         dietary_restrictions=dietary,
         goals_line=goals_line,
-        dietary_pattern_section=_format_dietary_pattern_section(context.get("dietary_pattern_guidance")),
+        dietary_pattern_section=_format_dietary_pattern_section(context.get("dietary_pattern_guidance"))
+        + dietary_pattern_service.format_member_targets_section(context.get("member_targets") or []),
         prep_day_section=_format_prep_day_section(context.get("prep_day")),
         indulgence_frequency=context.get("indulgence_frequency") or "weekly",
         max_prep_time_line=_format_max_prep_time_line(context.get("max_prep_time_minutes")),
@@ -613,7 +626,7 @@ def parse_meal_plan_response(raw_text: str) -> list[dict]:
                 "servings": _safe_int(e.get("servings")) or 2,
                 "requested_tags": [str(t).strip().lower() for t in (e.get("requested_tags") or []) if str(t).strip()],
                 "is_indulgence": bool(e.get("is_indulgence")),
-                "notes": e.get("notes") or None,
+                "notes": dietary_pattern_service.fold_person_variants(e.get("notes") or None, e.get("person_variants")),
                 "leftover_of_day_of_week": leftover_day,
                 "leftover_of_meal_type": leftover_meal,
             }
@@ -1179,3 +1192,45 @@ def compute_nutrition_summary(meal_plan: MealPlan) -> dict:
             week_totals[key] = week_totals.get(key, 0) + value
 
     return {"days": days, "week_totals": {k: round(v, 1) for k, v in week_totals.items()}}
+
+
+def compute_net_carb_checks(days: list[dict], members: list) -> list[dict]:
+    """Per-day NET carbs (total carbohydrate minus fiber) against each member's
+    daily limit, for members who set one.
+
+    Same footing as the rest of the nutrition summary: each day's `totals` is
+    PER PERSON (a recipe's per-serving figures summed once per meal, or the
+    logged intake divided by household size), so a member who eats half a
+    portion at a meal, or skips one, will differ from it. The check says so
+    through `incomplete` (some meals that day have no nutrition data, so the
+    figure is a floor, not a total) rather than implying precision it does
+    not have. A day is `over` only when the known part already exceeds the
+    limit -- missing data can hide an overage but never invent one."""
+    out = []
+    for m in members:
+        limit = getattr(m, "net_carb_limit_g", None)
+        if limit is None:
+            continue
+        rows = []
+        for d in days:
+            totals = d.get("totals") or {}
+            if "carbs_g" not in totals:
+                rows.append(
+                    {"day_of_week": d["day_of_week"], "net_carbs_g": None, "over": False, "incomplete": True,
+                     "source": d.get("source")}
+                )
+                continue
+            net = max(totals["carbs_g"] - totals.get("fiber_g", 0.0), 0.0)
+            entry_count = d.get("entry_count", 0)
+            contributing = d.get("contributing_entry_count", entry_count)
+            rows.append(
+                {
+                    "day_of_week": d["day_of_week"],
+                    "net_carbs_g": round(net, 1),
+                    "over": net > limit,
+                    "incomplete": contributing < entry_count or "fiber_g" not in totals,
+                    "source": d.get("source"),
+                }
+            )
+        out.append({"member_id": m.id, "name": m.name, "limit_g": limit, "days": rows})
+    return out

@@ -277,6 +277,23 @@ class MemberDailyTarget(BaseModel):
     missing_fields: list[str] = Field(default_factory=list)
 
 
+class NetCarbDay(BaseModel):
+    day_of_week: int
+    net_carbs_g: float | None = None  # None: no carbohydrate data for that day
+    over: bool = False
+    # True when some of that day's meals lack nutrition data (or fiber is
+    # unknown): the figure is a floor, so "over" is reliable but "under" is not.
+    incomplete: bool = False
+    source: str | None = None
+
+
+class MemberNetCarbCheck(BaseModel):
+    member_id: int
+    name: str
+    limit_g: float
+    days: list[NetCarbDay] = Field(default_factory=list)
+
+
 class MealPlanNutritionSummary(BaseModel):
     days: list[DayNutritionTotals] = Field(default_factory=list)
     week_totals: dict[str, float] = Field(default_factory=dict)
@@ -287,6 +304,8 @@ class MealPlanNutritionSummary(BaseModel):
     # sit on the same footing as `member_targets` beside them.
     logged_days: int = 0
     planned_days: int = 0
+    # Members who set a daily net-carb limit, checked day by day.
+    net_carb_checks: list[MemberNetCarbCheck] = Field(default_factory=list)
 
 
 class DietQualityComponent(BaseModel):
